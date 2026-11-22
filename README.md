@@ -1,0 +1,104 @@
+# Cup Stacking Robot (EECS/ME C106A, Fall 2026)
+
+UR7e + Robotiq Hand-E + wrist RealSense. Finds Solo cups scattered on the table, rights the
+toppled ones, and nests them all on one stack outside the workspace.
+
+```
+src/
+  cup_interfaces/     Cup.msg, CupArray.msg
+  cup_perception/     point cloud -> cups (upright / toppled / inverted, rim pose)
+  cup_manipulation/   grasp math, MoveIt helpers, stacking task, launch + config
+tools/                offline scripts (synthetic scenes, clouds saved in the lab)
+```
+
+## How it works
+
+**Perception** (`cup_perception/cup_detector.py`, pure NumPy/OpenCV)
+1. Transform the cloud to `base_link` (Lab 5 wrist camera TF).
+2. Find the table height near `table_z` (TABLE_Z changes between arms, so it is measured every frame and you get a warning if the config is off by > 1.5 cm).
+3. Build a top-down **height map** (3 mm pixels, value = height above table).
+4. Threshold + OpenCV contours: one blob per cup. Blobs too big for one cup (touching cups) are split at their narrow neck.
+5. Classify each blob:
+   - round footprint + low center (camera sees into the cup) → **upright**
+   - round footprint + high center (closed bottom on top) → **inverted**
+   - trapezoid footprint → **toppled**. The rim end is the one that is both wider and taller.
+6. Output rim center, opening axis (base → rim, tilted up by the cone half-angle for toppled cups) and rim radius.
+
+The trapezoid idea works, but the 2D outline alone is weak: a slightly elongated round blob looks like a short trapezoid. Using the height map as well (center height for upright vs inverted, width *and* height slope for which end is open) makes it much more robust.
+
+**Grasp** (`cup_manipulation/grasp_geometry.py`): one model for both cases. Pinch the rim wall, one finger inside and one outside, `grasp_depth` below the rim, with the tool pointing *into* the cup:
+- Upright: tool points down (Lab 5 orientation); the rim point is chosen away from neighboring cups and toward the robot.
+- Toppled: tool comes in sideways through the opening and pinches the top of the rim. After lifting, rotating the tool to point down leaves the cup hanging mouth-up, i.e. the same grasp as an upright cup, so stacking code is shared.
+
+**Stacking**: the held cup's rim goes to (stack xy, stack top + nest pitch). It is released ~1.5 cm early because the outer finger hangs right over the stack's rim; the taper centers it.
+
+**Task loop** (`stack_task.py`): scan pose → detect → farthest allowed cup → IK-check the whole pick and place *before moving* → execute (straight-line approach/lift/lower, joint-space carry) → back to scan pose → detect again. Re-detecting after every cup makes it closed-loop: knocked or missed cups get picked up on the next pass; a cup that fails twice is skipped. Other cups, the stack and the held cup are added to the MoveIt planning scene.
+
+## Phases (`phase:=N`)
+
+| Phase | Does | Moves the arm |
+|---|---|---|
+| 1 | one upright cup → stack | yes |
+| 2 | all upright cups → stack, farthest first | yes |
+| 3 | detection + full grasp planning, shown in RViz (`/cup_markers`, `/grasp_plan`) | **no** |
+| 4 | one toppled cup: side pinch, rotate mouth-up → stack | yes |
+| 5 | everything (upright + toppled) → stack | yes |
+
+`dry_run:=true` turns any phase into a planning-only run. Use it before every first real run.
+
+## Build
+
+Same container/workflow as the labs (ROS 2 Humble):
+```bash
+cd ~/ros_workspaces            # or wherever you keep the labs
+git clone <this repo> cup_stacker && cd cup_stacker
+colcon build --symlink-install && source install/setup.bash
+```
+
+## Run in Cory 105
+
+One terminal each, `source install/setup.bash` in each (driver steps are the same as Lab 3/5):
+```bash
+# 1. UR driver, then press play on the External Control program on the pendant
+ros2 launch ur_robot_driver ur_control.launch.py ur_type:=ur7e robot_ip:=<arm ip>
+# 2. lab comms (needed for joint states / gripper)
+ros2 run ur7e_utils enable_comms
+# 3. Freedrive the arm so the camera sees the whole workspace (this becomes the scan pose), then:
+ros2 launch cup_manipulation bringup.launch.py phase:=3 table_z:=<this arm's TABLE_Z>
+```
+`task:=false` runs only RealSense + perception + MoveIt (for tuning). In RViz set the fixed frame to `base_link` and add `/cup_markers`, `/grasp_plan`, `/grasp_wrist_poses` and the image `/cup_debug_image`.
+
+## First lab session checklist (do these before phase 1)
+
+All go in `src/cup_manipulation/config/params.yaml`.
+
+1. **TABLE_Z.** Run `task:=false`; perception logs the measured table height. Write it down per arm.
+2. **gripper_length.** Distance from `wrist_3_link` to the fingertip center. Lab 5 has two values in the code (0.09 and 0.14). Check by moving to a pose above a marked point.
+3. **jaw_axis_angle_deg.** Which `wrist_3_link` axis the fingers close along (90 = +y). Run phase 3 and check the red jaw arrow in RViz is radial on the rim; if it's tangential, use 0.
+4. **Cup dimensions and nest_pitch.** Measure rim/base diameter, height, and rim-to-rim height of two nested cups.
+5. **Stack location.** Put the first cup outside the workspace box, read its xy from `/cups` (or the markers), set `stack_x/stack_y`. Make sure it's reachable.
+6. **Record clouds for home.** `ros2 launch cup_manipulation bringup.launch.py task:=false dump_dir:=$HOME/cup_clouds`, then arrange cups in many layouts (upright, toppled in all directions, touching). Copy the `.npy` files out and tune perception at home with `tools/run_on_npy.py`.
+7. **Gripper state.** `/toggle_gripper` only toggles. Open the gripper before starting (or set `gripper_starts_open: false`).
+
+## Offline (no robot)
+
+```bash
+pip install numpy scipy opencv-python pytest
+pytest src/                                  # 32 tests: detector + grasp math
+python3 tools/synth_demo.py --random 6       # synthetic scene -> synth_debug.png
+python3 tools/run_on_npy.py ~/cup_clouds/*.npy --table-z -0.16
+```
+
+The synthetic clouds are idealized (no shadows, perfect overhead view, no reflections). They check the logic, not the tuning. Real clouds from step 6 are what matter.
+
+## Known risks
+
+- **Upright cup grasp is the core risk.** A 16 oz Solo rim wall is thin and flexible; check that the Hand-E's closing force doesn't crush it (set a low force on the pendant if possible) and that the cup doesn't swing off when carried.
+- **Toppled grasp** needs the camera mount to clear the table with the tool horizontal. The planner tries both wrist rolls and MoveIt rejects the one that hits the table. If neither works, lower `grasp_depth` or tilt the approach.
+- **Camera view:** cups near the edge of the image are seen at a steep angle, which can hide the inside of an upright cup. Keep cups in the middle of the view, or add a second scan pose.
+- **Stack height is counted, not measured.** If a placement fails silently the count drifts. Phase 5 stretch: measure the stack top from the cloud.
+
+## Reused from the labs
+
+- Lab 5: wrist camera static TF, point cloud transform, IK through `/compute_ik`, joint planning through `/plan_kinematic_path`, `/toggle_gripper`, controller switch, wrist collision boxes.
+- Lab 3: straight-line moves through `/compute_cartesian_path`.

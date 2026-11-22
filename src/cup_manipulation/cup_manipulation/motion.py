@@ -1,0 +1,250 @@
+"""Blocking MoveIt / controller / gripper helpers for a node spun by a MultiThreadedExecutor.
+
+Built from the Lab 3 (Cartesian path, controller switch) and Lab 5 (IK, joint planning,
+gripper toggle) code, but every call blocks on its future from a worker thread instead of
+chaining callbacks, so the task logic reads top to bottom.
+
+IMPORTANT: call these from a worker thread, never from inside a ROS callback, and spin the
+node with a MultiThreadedExecutor (see stack_task.main).
+"""
+import threading
+import time
+
+import numpy as np
+from builtin_interfaces.msg import Duration as DurationMsg
+from control_msgs.action import FollowJointTrajectory
+from controller_manager_msgs.srv import SwitchController
+from geometry_msgs.msg import Pose, PoseStamped
+from moveit_msgs.msg import Constraints, JointConstraint
+from moveit_msgs.srv import GetCartesianPath, GetMotionPlan, GetPositionIK
+from rclpy.action import ActionClient
+from rclpy.callback_groups import ReentrantCallbackGroup
+from sensor_msgs.msg import JointState
+from std_srvs.srv import Trigger
+
+GROUP = 'ur_manipulator'
+IK_LINK = 'wrist_3_link'      # same IK target as Lab 5
+BASE = 'base_link'
+
+
+def wait_future(future, timeout: float):
+    """Block until a future finishes (the executor resolves it on another thread)."""
+    end = time.monotonic() + timeout
+    while not future.done():
+        if time.monotonic() > end:
+            return None
+        time.sleep(0.005)
+    return future.result()
+
+
+def make_pose(pos, quat) -> Pose:
+    p = Pose()
+    p.position.x, p.position.y, p.position.z = (float(v) for v in pos)
+    p.orientation.x, p.orientation.y, p.orientation.z, p.orientation.w = (float(v) for v in quat)
+    return p
+
+
+class Motion:
+    def __init__(self, node, velocity_scale: float = 0.2):
+        self.node = node
+        self.log = node.get_logger()
+        self.velocity_scale = velocity_scale
+        cb = ReentrantCallbackGroup()
+        self.ik_cli = node.create_client(GetPositionIK, '/compute_ik', callback_group=cb)
+        self.plan_cli = node.create_client(GetMotionPlan, '/plan_kinematic_path', callback_group=cb)
+        self.cart_cli = node.create_client(GetCartesianPath, '/compute_cartesian_path',
+                                           callback_group=cb)
+        self.switch_cli = node.create_client(SwitchController,
+                                             '/controller_manager/switch_controller',
+                                             callback_group=cb)
+        self.exec_ac = ActionClient(node, FollowJointTrajectory,
+                                    '/scaled_joint_trajectory_controller/follow_joint_trajectory',
+                                    callback_group=cb)
+        self._js = None
+        self._js_lock = threading.Lock()
+        node.create_subscription(JointState, '/joint_states', self._on_js, 10, callback_group=cb)
+
+    # ------------------------------------------------------------------ state
+    def _on_js(self, msg):
+        with self._js_lock:
+            self._js = msg
+
+    def joint_state(self, timeout=5.0) -> JointState:
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            with self._js_lock:
+                if self._js is not None:
+                    return self._js
+            time.sleep(0.02)
+        raise RuntimeError('No /joint_states. Is the UR driver running and enable_comms on?')
+
+    def wait_for_servers(self, timeout=10.0):
+        for cli, name in [(self.ik_cli, '/compute_ik'), (self.plan_cli, '/plan_kinematic_path'),
+                          (self.cart_cli, '/compute_cartesian_path')]:
+            if not cli.wait_for_service(timeout_sec=timeout):
+                raise RuntimeError(f'{name} not available. Is MoveIt running?')
+
+    def switch_to_trajectory_controller(self):
+        """After freedrive, the trajectory controller may be inactive (Lab 3/5)."""
+        if not self.switch_cli.wait_for_service(timeout_sec=3.0):
+            self.log.warn('No controller_manager; assuming trajectory controller is active')
+            return
+        req = SwitchController.Request()
+        req.activate_controllers = ['scaled_joint_trajectory_controller']
+        req.deactivate_controllers = ['freedrive_mode_controller', 'forward_position_controller',
+                                      'forward_velocity_controller']
+        req.strictness = SwitchController.Request.BEST_EFFORT
+        req.activate_asap = True
+        res = wait_future(self.switch_cli.call_async(req), 5.0)
+        if res is None or not res.ok:
+            self.log.warn('Could not switch to scaled_joint_trajectory_controller')
+
+    # ------------------------------------------------------------------ planning
+    def ik(self, pos, quat, seed: JointState = None, avoid_collisions=True):
+        """IK for wrist_3_link at (pos, quat xyzw). Returns JointState or None."""
+        req = GetPositionIK.Request()
+        r = req.ik_request
+        r.group_name = GROUP
+        r.ik_link_name = IK_LINK
+        r.robot_state.joint_state = seed if seed is not None else self.joint_state()
+        r.pose_stamped = PoseStamped()
+        r.pose_stamped.header.frame_id = BASE
+        r.pose_stamped.pose = make_pose(pos, quat)
+        r.avoid_collisions = avoid_collisions
+        r.timeout = DurationMsg(sec=1)
+        res = wait_future(self.ik_cli.call_async(req), 5.0)
+        if res is None or res.error_code.val != res.error_code.SUCCESS:
+            return None
+        return res.solution.joint_state
+
+    def plan_to_joints(self, target: JointState, tol=0.01):
+        req = GetMotionPlan.Request()
+        m = req.motion_plan_request
+        m.group_name = GROUP
+        m.allowed_planning_time = 5.0
+        m.num_planning_attempts = 3
+        m.planner_id = 'RRTConnectkConfigDefault'
+        m.max_velocity_scaling_factor = self.velocity_scale
+        m.max_acceleration_scaling_factor = self.velocity_scale
+        c = Constraints()
+        arm_joints = [n for n in target.name if n in (
+            'shoulder_pan_joint', 'shoulder_lift_joint', 'elbow_joint',
+            'wrist_1_joint', 'wrist_2_joint', 'wrist_3_joint')]
+        for name, pos in zip(target.name, target.position):
+            if name in arm_joints:
+                c.joint_constraints.append(JointConstraint(
+                    joint_name=name, position=float(pos), tolerance_above=tol,
+                    tolerance_below=tol, weight=1.0))
+        m.goal_constraints.append(c)
+        res = wait_future(self.plan_cli.call_async(req), 10.0)
+        if res is None or res.motion_plan_response.error_code.val != 1:
+            return None
+        return res.motion_plan_response.trajectory.joint_trajectory
+
+    def cartesian(self, poses, max_step=0.005, avoid_collisions=True):
+        """Straight-line path for wrist_3_link through poses [(pos, quat), ...].
+
+        Returns (joint_trajectory, fraction). Starts from the current state (Lab 3 style).
+        """
+        req = GetCartesianPath.Request()
+        req.header.frame_id = BASE
+        req.header.stamp = self.node.get_clock().now().to_msg()
+        req.start_state.is_diff = True
+        req.group_name = GROUP
+        req.link_name = IK_LINK
+        req.waypoints = [make_pose(p, q) for p, q in poses]
+        req.max_step = max_step
+        req.jump_threshold = 0.0
+        req.avoid_collisions = avoid_collisions
+        res = wait_future(self.cart_cli.call_async(req), 10.0)
+        if res is None:
+            return None, 0.0
+        return self._slow_down(res.solution.joint_trajectory), float(res.fraction)
+
+    # ------------------------------------------------------------------ execution
+    def execute(self, traj, timeout=60.0) -> bool:
+        if traj is None or len(traj.points) == 0:
+            return False
+        if not self.exec_ac.wait_for_server(timeout_sec=5.0):
+            self.log.error('Trajectory controller action server not available')
+            return False
+        goal = FollowJointTrajectory.Goal(trajectory=traj)
+        handle = wait_future(self.exec_ac.send_goal_async(goal), 5.0)
+        if handle is None or not handle.accepted:
+            self.log.error('Trajectory goal rejected')
+            return False
+        res = wait_future(handle.get_result_async(), timeout)
+        if res is None:
+            self.log.error('Trajectory timed out; cancelling')
+            handle.cancel_goal_async()
+            return False
+        ok = res.result.error_code == FollowJointTrajectory.Result.SUCCESSFUL
+        if not ok:
+            self.log.error(f'Trajectory failed: {res.result.error_string}')
+        return ok
+
+    def _slow_down(self, traj):
+        """Humble's /compute_cartesian_path has no velocity scaling, so its paths come back
+        at full speed. Stretch them in time by 1/velocity_scale."""
+        k = 1.0 / max(self.velocity_scale, 0.05)
+        for pt in traj.points:
+            t = (pt.time_from_start.sec + pt.time_from_start.nanosec * 1e-9) * k
+            pt.time_from_start = DurationMsg(sec=int(t), nanosec=int((t % 1) * 1e9))
+            pt.velocities = [v / k for v in pt.velocities]
+            pt.accelerations = [a / k ** 2 for a in pt.accelerations]
+        return traj
+
+    def move_joints(self, target: JointState) -> bool:
+        traj = self.plan_to_joints(target)
+        if traj is None:
+            self.log.error('Joint-space planning failed')
+            return False
+        return self.execute(traj)
+
+    def move_linear(self, poses, min_fraction=0.95, avoid_collisions=True) -> bool:
+        traj, frac = self.cartesian(poses, avoid_collisions=avoid_collisions)
+        if traj is None or frac < min_fraction:
+            self.log.error(f'Cartesian path only {frac * 100:.0f}% feasible')
+            return False
+        return self.execute(traj)
+
+
+class Gripper:
+    """Lab 5 /toggle_gripper wrapper that remembers whether the gripper is open.
+
+    The service only toggles, so the starting state must be right: open the gripper on the
+    pendant before starting, or set gripper_starts_open:=false.
+    """
+
+    def __init__(self, node, service='/toggle_gripper', starts_open=True, settle=1.0):
+        self.node = node
+        self.cli = node.create_client(Trigger, service,
+                                      callback_group=ReentrantCallbackGroup())
+        self.is_open = starts_open
+        self.settle = settle
+
+    def _toggle(self) -> bool:
+        if not self.cli.wait_for_service(timeout_sec=5.0):
+            self.node.get_logger().error('Gripper service not available')
+            return False
+        res = wait_future(self.cli.call_async(Trigger.Request()), 5.0)
+        time.sleep(self.settle)
+        if res is None:
+            return False
+        self.is_open = not self.is_open
+        return True
+
+    def open(self) -> bool:
+        return True if self.is_open else self._toggle()
+
+    def close(self) -> bool:
+        return True if not self.is_open else self._toggle()
+
+
+def joint_distance(a: JointState, b: JointState) -> float:
+    da = dict(zip(a.name, a.position))
+    return float(max(abs(da[n] - p) for n, p in zip(b.name, b.position) if n in da))
+
+
+def np3(p):
+    return np.array([p.x, p.y, p.z])

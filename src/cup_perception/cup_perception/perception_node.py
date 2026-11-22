@@ -1,0 +1,197 @@
+"""ROS 2 wrapper around cup_detector.
+
+Subscribes:  /camera/camera/depth/color/points   (RealSense, same topic as Lab 5)
+Publishes:   /cups              cup_interfaces/CupArray  (base_link)
+             /cup_markers       visualization_msgs/MarkerArray  (RViz)
+             /cup_debug_image   sensor_msgs/Image  (top-down height map with detections)
+
+The camera -> base_link transform comes from TF (static wrist_3_link -> camera publisher
+from Lab 5 plus the robot's joint states), so the arm must be still while we look.
+
+Offline development: set dump_dir to save the base_link cloud as .npy files, then run
+tools/run_on_npy.py on your laptop.
+"""
+import os
+import time
+
+import numpy as np
+import rclpy
+from rclpy.duration import Duration
+from rclpy.node import Node
+from rclpy.time import Time
+from scipy.spatial.transform import Rotation as R
+from sensor_msgs.msg import Image, PointCloud2
+import sensor_msgs_py.point_cloud2 as pc2
+from geometry_msgs.msg import Point, Vector3
+from visualization_msgs.msg import Marker, MarkerArray
+from tf2_ros import Buffer, TransformException, TransformListener
+
+from cup_interfaces.msg import Cup, CupArray
+from cup_perception.cup_detector import (CupSpec, DetectorParams, detect_cups, draw_debug,
+                                         UPRIGHT, TOPPLED, INVERTED)
+
+STATE_TO_MSG = {UPRIGHT: Cup.UPRIGHT, TOPPLED: Cup.TOPPLED, INVERTED: Cup.INVERTED}
+
+
+class CupPerception(Node):
+    def __init__(self):
+        super().__init__('cup_perception')
+        dp = self.declare_parameter
+        self.target_frame = dp('target_frame', 'base_link').value
+        self.period = 1.0 / float(dp('rate_hz', 2.0).value)
+        self.dump_dir = dp('dump_dir', '').value
+        self.dump_period = float(dp('dump_period', 2.0).value)
+
+        names = list(dp('cup_names', ['solo16']).value)
+        rims = list(dp('cup_rim_radius', [0.0475]).value)
+        bases = list(dp('cup_base_radius', [0.030]).value)
+        heights = list(dp('cup_height', [0.120]).value)
+        specs = [CupSpec(n, r, b, h) for n, r, b, h in zip(names, rims, bases, heights)]
+
+        self.params = DetectorParams(
+            table_z_prior=float(dp('table_z', -0.16).value),
+            x_range=(float(dp('workspace_x_min', -0.30).value),
+                     float(dp('workspace_x_max', 0.30).value)),
+            y_range=(float(dp('workspace_y_min', 0.35).value),
+                     float(dp('workspace_y_max', 0.85).value)),
+            resolution=float(dp('resolution', 0.003).value),
+            min_object_height=float(dp('min_object_height', 0.012).value),
+            center_ratio_upright=float(dp('center_ratio_upright', 0.6).value),
+            cup_specs=specs,
+        )
+
+        self.tf_buffer = Buffer()
+        self.tf_listener = TransformListener(self.tf_buffer, self)
+        self.sub = self.create_subscription(
+            PointCloud2, dp('cloud_topic', '/camera/camera/depth/color/points').value,
+            self.on_cloud, 1)
+        self.cups_pub = self.create_publisher(CupArray, '/cups', 1)
+        self.marker_pub = self.create_publisher(MarkerArray, '/cup_markers', 1)
+        self.image_pub = self.create_publisher(Image, '/cup_debug_image', 1)
+
+        self.last_run = 0.0
+        self.last_dump = 0.0
+        if self.dump_dir:
+            os.makedirs(self.dump_dir, exist_ok=True)
+        self.get_logger().info(
+            f'Cup perception up. TABLE_Z prior {self.params.table_z_prior:.3f} m, '
+            f'workspace x {self.params.x_range}, y {self.params.y_range}')
+
+    # ------------------------------------------------------------------
+    def on_cloud(self, msg: PointCloud2):
+        now = time.monotonic()
+        if now - self.last_run < self.period:
+            return
+        self.last_run = now
+
+        try:
+            tf = self.tf_buffer.lookup_transform(
+                self.target_frame, msg.header.frame_id, Time.from_msg(msg.header.stamp),
+                timeout=Duration(seconds=0.1))
+        except TransformException:
+            try:  # fall back to the latest transform (fine while the arm is still)
+                tf = self.tf_buffer.lookup_transform(self.target_frame, msg.header.frame_id,
+                                                     Time())
+            except TransformException as ex:
+                self.get_logger().warn(f'No TF {msg.header.frame_id} -> {self.target_frame}: {ex}',
+                                       throttle_duration_sec=2.0)
+                return
+
+        raw = pc2.read_points(msg, field_names=('x', 'y', 'z'), skip_nans=True)
+        pts = np.column_stack((raw['x'], raw['y'], raw['z'])).astype(np.float64)
+        q = tf.transform.rotation
+        t = tf.transform.translation
+        pts = R.from_quat([q.x, q.y, q.z, q.w]).apply(pts) + np.array([t.x, t.y, t.z])
+
+        if self.dump_dir and now - self.last_dump > self.dump_period:
+            self.last_dump = now
+            fn = os.path.join(self.dump_dir, f'cloud_{int(time.time() * 1000)}.npy')
+            np.save(fn, pts.astype(np.float32))
+            self.get_logger().info(f'Saved {fn}')
+
+        cups, table_z, hm = detect_cups(pts, self.params)
+        if abs(table_z - self.params.table_z_prior) > 0.015:
+            self.get_logger().warn(
+                f'Measured table z {table_z:.3f} differs from table_z param '
+                f'{self.params.table_z_prior:.3f}. Update config for this arm.',
+                throttle_duration_sec=5.0)
+
+        header = msg.header
+        header.frame_id = self.target_frame
+        out = CupArray(header=header, table_z=float(table_z))
+        for c in cups:
+            out.cups.append(Cup(
+                state=STATE_TO_MSG.get(c.state, Cup.UNKNOWN),
+                cup_type=c.cup_type,
+                rim_center=Point(x=float(c.rim_center[0]), y=float(c.rim_center[1]),
+                                 z=float(c.rim_center[2])),
+                axis=Vector3(x=float(c.axis[0]), y=float(c.axis[1]), z=float(c.axis[2])),
+                rim_radius=float(c.rim_radius),
+                length=float(c.length),
+                footprint_center=Point(x=float(c.footprint_xy[0]), y=float(c.footprint_xy[1]),
+                                       z=float(table_z)),
+                footprint_radius=float(c.footprint_radius),
+                confidence=float(c.confidence)))
+        self.cups_pub.publish(out)
+        self.publish_markers(out)
+        self.publish_image(draw_debug(hm, cups), header)
+
+    # ------------------------------------------------------------------
+    def publish_markers(self, arr: CupArray):
+        ma = MarkerArray()
+        clear = Marker()
+        clear.action = Marker.DELETEALL
+        ma.markers.append(clear)
+        colors = {Cup.UPRIGHT: (0.1, 0.9, 0.1), Cup.TOPPLED: (1.0, 0.6, 0.0),
+                  Cup.INVERTED: (0.9, 0.1, 0.9), Cup.UNKNOWN: (0.5, 0.5, 0.5)}
+        for i, c in enumerate(arr.cups):
+            col = colors[c.state]
+            rim = np.array([c.rim_center.x, c.rim_center.y, c.rim_center.z])
+            ax = np.array([c.axis.x, c.axis.y, c.axis.z])
+
+            arrow = Marker(header=arr.header, ns='cup_axis', id=i, type=Marker.ARROW)
+            arrow.points = [Point(x=float(p[0]), y=float(p[1]), z=float(p[2]))
+                            for p in (rim - c.length * ax, rim + 0.03 * ax)]
+            arrow.scale = Vector3(x=0.008, y=0.016, z=0.02)
+            arrow.color.r, arrow.color.g, arrow.color.b, arrow.color.a = (*col, 1.0)
+            ma.markers.append(arrow)
+
+            rim_m = Marker(header=arr.header, ns='cup_rim', id=i, type=Marker.SPHERE)
+            rim_m.pose.position = c.rim_center
+            rim_m.pose.orientation.w = 1.0
+            rim_m.scale = Vector3(x=0.015, y=0.015, z=0.015)
+            rim_m.color.r, rim_m.color.g, rim_m.color.b, rim_m.color.a = (1.0, 0.0, 0.0, 1.0)
+            ma.markers.append(rim_m)
+
+            txt = Marker(header=arr.header, ns='cup_label', id=i, type=Marker.TEXT_VIEW_FACING)
+            txt.pose.position = Point(x=c.rim_center.x, y=c.rim_center.y,
+                                      z=c.rim_center.z + 0.05)
+            txt.pose.orientation.w = 1.0
+            txt.scale.z = 0.025
+            txt.color.r = txt.color.g = txt.color.b = txt.color.a = 1.0
+            names = {Cup.UPRIGHT: 'upright', Cup.TOPPLED: 'toppled',
+                     Cup.INVERTED: 'inverted', Cup.UNKNOWN: '?'}
+            txt.text = f'{i} {names[c.state]} {c.confidence:.2f}'
+            ma.markers.append(txt)
+        self.marker_pub.publish(ma)
+
+    def publish_image(self, bgr: np.ndarray, header):
+        img = Image(header=header, height=bgr.shape[0], width=bgr.shape[1],
+                    encoding='bgr8', is_bigendian=0, step=bgr.shape[1] * 3)
+        img.data = np.ascontiguousarray(bgr).tobytes()
+        self.image_pub.publish(img)
+
+
+def main(args=None):
+    rclpy.init(args=args)
+    node = CupPerception()
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    node.destroy_node()
+    rclpy.try_shutdown()
+
+
+if __name__ == '__main__':
+    main()

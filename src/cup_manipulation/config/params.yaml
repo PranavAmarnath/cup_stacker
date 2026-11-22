@@ -1,0 +1,58 @@
+# Shared by cup_perception, stack_task and camera_tf.
+# Everything is in base_link, meters. Values marked MEASURE are placeholders.
+/**:
+  ros__parameters:
+    # ---- Per-arm ----------------------------------------------------------------
+    # TABLE_Z: table height in base_link. Differs between the arms in Cory 105.
+    # Lab 5's filter limits put it near -0.16. Perception measures it every frame and warns
+    # if it is more than 1.5 cm from this value; override per arm with table_z:=... on launch.
+    table_z: -0.16
+
+    # Camera mount (Lab 5 static transform wrist_3_link -> camera_depth_optical_frame)
+    camera_xyz: [-0.025, 0.13, 0.0]
+    camera_rpy: [0.0, 0.0, 0.0]
+
+    # ---- Workspace and stack ------------------------------------------------------
+    # Cups are scattered inside this box. Keep the stack OUTSIDE it.
+    workspace_x_min: -0.30
+    workspace_x_max: 0.30
+    workspace_y_min: 0.35
+    workspace_y_max: 0.85
+    stack_x: 0.45                 # MEASURE: put the first cup down, read its xy from /cups
+    stack_y: 0.50
+    stack_initial_count: 1        # cups already in the stack at start (>= 1)
+
+    # ---- Cups (MEASURE) -----------------------------------------------------------
+    # Parallel lists, one entry per cup type. 16 oz Solo is about 95 mm rim, 60 mm base, 120 mm tall.
+    cup_names: ["solo16"]
+    cup_rim_radius: [0.0475]
+    cup_base_radius: [0.030]
+    cup_height: [0.120]
+    nest_pitch: 0.013             # MEASURE: rim-to-rim height of two nested cups
+
+    # ---- Gripper (MEASURE) --------------------------------------------------------
+    gripper_length: 0.14          # wrist_3_link origin -> fingertip center (Lab 5 had 0.09 and 0.14)
+    gripper_width: 0.075          # body width for the collision box
+    jaw_axis_angle_deg: 90.0      # direction the fingers close in the wrist_3_link xy plane, from +x
+    gripper_starts_open: true     # /toggle_gripper only toggles; open it before starting
+
+    # ---- Grasp and motion -------------------------------------------------------
+    grasp_depth: 0.012            # fingertip center below the rim
+    pregrasp_standoff: 0.08       # straight-line approach length
+    carry_height: 0.30            # fingertip height above the table while carrying
+    release_clearance: 0.01
+    velocity_scale: 0.2
+    settle_time: 1.0              # wait after stopping before trusting /cups
+    min_confidence: 0.3
+    scan_joints: [0.0]            # paste the 6 values printed at startup to reuse a scan pose
+
+    # Collision box for the camera mount on wrist_3_link (from Lab 5 obstacles.yaml)
+    camera_box_size: [0.10, 0.08, 0.06]
+    camera_box_center: [0.025, 0.10, 0.0]
+
+    # ---- Perception -----------------------------------------------------------
+    rate_hz: 2.0
+    resolution: 0.003
+    min_object_height: 0.012
+    center_ratio_upright: 0.6
+    dump_dir: ""                  # e.g. /home/<you>/cup_clouds to save clouds for offline work

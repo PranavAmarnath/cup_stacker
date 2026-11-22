@@ -1,0 +1,10 @@
+build/
+install/
+log/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.npy
+*_debug.png
+synth_debug.png
+.DS_Store

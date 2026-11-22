@@ -1,0 +1,80 @@
+"""Grasp math checks. Run: pytest src/  (no ROS needed)."""
+import numpy as np
+from scipy.spatial.transform import Rotation as R
+
+from cup_manipulation import grasp_geometry as gg
+
+G = gg.GripperModel(length=0.14, jaw_axis_angle_deg=90.0)
+
+
+def upright_cup(xy=(0.0, 0.6), tz=-0.16):
+    return gg.CupPose(np.array([xy[0], xy[1], tz + 0.12]), np.array([0, 0, 1.0]),
+                      0.0475, 0.12, 'upright')
+
+
+def toppled_cup(yaw=0.3, tz=-0.16):
+    beta = np.arctan2(0.0475 - 0.03, 0.12)
+    u = np.array([np.cos(yaw) * np.cos(beta), np.sin(yaw) * np.cos(beta), np.sin(beta)])
+    return gg.CupPose(np.array([0.1, 0.6, tz + 0.0475 * np.cos(beta)]), u, 0.0475, 0.12,
+                      'toppled')
+
+
+def test_matches_lab5_down_orientation():
+    # Lab 5: quaternion (0, 1, 0, 0) on wrist_3_link = gripper pointing down.
+    rot = gg.tool_rotation([0, 0, -1], [0, 1, 0], 90.0)
+    assert np.allclose(np.abs(rot.as_quat()), [0, 1, 0, 0], atol=1e-9)
+    # ... and the wrist sits gripper_length straight above the fingertips.
+    assert np.allclose(gg.wrist_position([0.1, 0.5, -0.1], rot, 0.14), [0.1, 0.5, 0.04])
+
+
+def test_upright_grasp_geometry():
+    cup = upright_cup()
+    for g in gg.grasp_candidates(cup, G):
+        assert np.allclose(g.approach, [0, 0, -1])
+        # fingertip is on the rim wall, grasp_depth below the rim
+        d = g.fingertip - cup.rim_center
+        assert np.isclose(np.linalg.norm(d[:2]), cup.rim_radius)
+        assert np.isclose(d[2], -0.012)
+        # closing axis is radial (across the wall) and matches the tool's jaw axis
+        assert abs(abs(g.jaw @ d / np.linalg.norm(d[:2])) - 1) < 1e-3
+        jaw_tool = [np.cos(np.radians(90)), np.sin(np.radians(90)), 0]
+        assert np.allclose(np.abs(g.rot.apply(jaw_tool)), np.abs(g.jaw), atol=1e-9)
+        assert g.pregrasp[2] > g.fingertip[2]
+
+
+def test_upright_avoids_neighbor():
+    cup = upright_cup((0.0, 0.6))
+    best = gg.grasp_candidates(cup, G, obstacles=[(np.array([0.08, 0.6]), 0.05)])[0]
+    # the pinch should be on the side away from the neighbor at +x
+    assert best.fingertip[0] < cup.rim_center[0]
+
+
+def test_toppled_grasp_and_reorient():
+    cup = toppled_cup()
+    for g in gg.grasp_candidates(cup, G):
+        # tool goes in through the opening, pinching the top of the rim
+        assert np.allclose(g.approach, -cup.axis)
+        assert g.fingertip[2] > cup.rim_center[2]
+        assert abs(g.jaw[2]) > 0.95                       # fingers close vertically
+        rot_hold = gg.rotate_approach_down(g.rot)
+        assert np.allclose(rot_hold.apply([0, 0, 1]), [0, 0, -1], atol=1e-9)
+        assert np.allclose(gg.held_cup_axis(g, rot_hold), [0, 0, 1], atol=1e-9)  # mouth up
+
+
+def test_place_puts_rim_on_target():
+    for cup in (upright_cup(), toppled_cup(1.2)):
+        g = gg.grasp_candidates(cup, G)[0]
+        rot = gg.rotate_approach_down(g.rot)
+        rot = R.from_euler('z', 0.7) * rot
+        target = np.array([0.45, 0.5, 0.0])
+        f = gg.place_fingertip(g, rot, target)
+        assert np.allclose(f + rot.apply(g.cup_offset_tool), target)
+
+
+def test_release_height_clears_stack_rim():
+    top = gg.stack_rim_z(-0.16, 0.12, 3, 0.013)
+    assert np.isclose(top, -0.16 + 0.12 + 2 * 0.013)
+    rel = gg.release_rim_z(top, pitch=0.013, depth=0.012, clearance=0.01)
+    finger_bottom = rel - 0.012
+    assert finger_bottom >= top + 0.01 - 1e-12        # outer finger stays above the stack rim
+    assert rel - (top + 0.013) < 0.03                 # and the drop stays small

@@ -1,0 +1,409 @@
+"""Cup stacking task node.
+
+Loop:  look (scan pose) -> pick the farthest allowed cup -> carry -> nest on the stack -> look
+Re-detecting after every cup makes it closed-loop: knocked or missed cups get picked up again.
+
+Phases (the `phase` parameter, matching the project plan):
+  1  one upright cup -> stack
+  2  all upright cups -> stack
+  3  detection + grasp planning only, nothing moves (check toppled detection in RViz)
+  4  one toppled cup: side pinch through the opening, rotate mouth-up, -> stack
+  5  everything: upright and toppled cups -> stack
+  0  use allowed_states / max_cups / dry_run as given
+
+Start-up: freedrive the arm so the camera sees the whole workspace (like Lab 5). That pose
+is recorded as the scan pose and printed so you can paste it into scan_joints.
+"""
+import threading
+import time
+
+import numpy as np
+import rclpy
+from geometry_msgs.msg import Point, PoseArray, Vector3
+from rclpy.callback_groups import ReentrantCallbackGroup
+from rclpy.executors import MultiThreadedExecutor
+from rclpy.node import Node
+from rclpy.time import Time
+from scipy.spatial.transform import Rotation as R
+from sensor_msgs.msg import JointState
+from visualization_msgs.msg import Marker, MarkerArray
+
+from cup_interfaces.msg import Cup, CupArray
+from cup_manipulation import grasp_geometry as gg
+from cup_manipulation.motion import Gripper, Motion, make_pose, np3
+from cup_manipulation.scene import Scene
+
+ARM_JOINTS = ['shoulder_pan_joint', 'shoulder_lift_joint', 'elbow_joint',
+              'wrist_1_joint', 'wrist_2_joint', 'wrist_3_joint']
+STATE_NAMES = {Cup.UPRIGHT: 'upright', Cup.TOPPLED: 'toppled', Cup.INVERTED: 'inverted',
+               Cup.UNKNOWN: 'unknown'}
+PHASES = {
+    1: (['upright'], 1, False),
+    2: (['upright'], 0, False),
+    3: (['upright', 'toppled'], 0, True),
+    4: (['toppled'], 1, False),
+    5: (['upright', 'toppled'], 0, False),
+}
+
+
+class PickPlacePlan:
+    """Everything needed to execute one cup, all IK-checked before the arm moves."""
+
+    def __init__(self):
+        self.grasp = None
+        self.pregrasp_js = None
+        self.grasp_pose = None
+        self.lift_pose = None
+        self.lift_js = None
+        self.reorient_pose = None     # toppled only
+        self.reorient_js = None
+        self.above_stack_js = None
+        self.above_stack_pose = None
+        self.release_pose = None
+        self.fingertips = []          # for RViz
+
+
+class StackTask(Node):
+    def __init__(self):
+        super().__init__('stack_task')
+        dp = self.declare_parameter
+        phase = int(dp('phase', 1).value)
+        allowed = list(dp('allowed_states', ['upright']).value)
+        max_cups = int(dp('max_cups', 1).value)
+        dry_run = bool(dp('dry_run', False).value)
+        if phase in PHASES:
+            allowed, max_cups, dry_run = PHASES[phase]
+            dry_run = dry_run or bool(self.get_parameter('dry_run').value)
+        self.phase, self.allowed, self.max_cups, self.dry_run = phase, allowed, max_cups, dry_run
+
+        self.table_z = float(dp('table_z', -0.16).value)
+        self.cup_height = float(dp('cup_height', [0.120]).value[0])
+        self.cup_rim_r = float(dp('cup_rim_radius', [0.0475]).value[0])
+        self.pitch = float(dp('nest_pitch', 0.013).value)
+        self.stack_xy = np.array([float(dp('stack_x', 0.45).value),
+                                  float(dp('stack_y', 0.35).value)])
+        self.stack_count = int(dp('stack_initial_count', 1).value)
+        self.gripper_model = gg.GripperModel(
+            length=float(dp('gripper_length', 0.14).value),
+            jaw_axis_angle_deg=float(dp('jaw_axis_angle_deg', 90.0).value))
+        self.gripper_width = float(dp('gripper_width', 0.075).value)
+        self.depth = float(dp('grasp_depth', 0.012).value)
+        self.standoff = float(dp('pregrasp_standoff', 0.08).value)
+        self.carry_height = float(dp('carry_height', 0.30).value)
+        self.release_clearance = float(dp('release_clearance', 0.01).value)
+        self.min_conf = float(dp('min_confidence', 0.3).value)
+        self.settle = float(dp('settle_time', 1.0).value)
+        self.scan_joints = list(dp('scan_joints', [0.0]).value)
+        self.camera_box = (list(dp('camera_box_size', [0.10, 0.08, 0.06]).value),
+                           list(dp('camera_box_center', [0.025, 0.10, 0.0]).value))
+        vel = float(dp('velocity_scale', 0.2).value)
+        starts_open = bool(dp('gripper_starts_open', True).value)
+
+        self.motion = Motion(self, velocity_scale=vel)
+        self.gripper = Gripper(self, starts_open=starts_open)
+        self.scene = Scene(self)
+
+        cb = ReentrantCallbackGroup()
+        self._cups = None
+        self._cups_lock = threading.Lock()
+        self.create_subscription(CupArray, '/cups', self._on_cups, 1, callback_group=cb)
+        self.plan_pub = self.create_publisher(MarkerArray, '/grasp_plan', 1)
+        self.wrist_pub = self.create_publisher(PoseArray, '/grasp_wrist_poses', 1)
+        self.failed_xy = []
+
+        self.get_logger().info(
+            f'Phase {phase}: allowed={allowed}, max_cups={max_cups or "all"}, '
+            f'dry_run={dry_run}, stack at {self.stack_xy} with {self.stack_count} cup(s)')
+
+    # ------------------------------------------------------------------ perception
+    def _on_cups(self, msg):
+        with self._cups_lock:
+            self._cups = msg
+
+    def fresh_cups(self, timeout=10.0):
+        """First /cups message stamped at least settle_time after now (arm has stopped)."""
+        t_min = self.get_clock().now().nanoseconds + int(self.settle * 1e9)
+        end = time.monotonic() + timeout + self.settle
+        while time.monotonic() < end:
+            with self._cups_lock:
+                msg = self._cups
+            if msg is not None and Time.from_msg(msg.header.stamp).nanoseconds >= t_min:
+                return msg
+            time.sleep(0.05)
+        return None
+
+    # ------------------------------------------------------------------ main loop
+    def run(self):
+        try:
+            self._run()
+        except Exception as e:  # keep the error visible in the terminal
+            self.get_logger().error(f'Task stopped: {e!r}')
+            raise
+
+    def _run(self):
+        m = self.motion
+        m.wait_for_servers()
+        m.switch_to_trajectory_controller()
+        scan = self._scan_pose()
+        self.scene.setup_static(self.table_z, self.gripper_model.length, self.gripper_width,
+                                self.camera_box)
+        if not self.dry_run:
+            self.gripper.open()
+
+        picked, table_set = 0, False
+        while rclpy.ok():
+            if picked > 0 and not self.dry_run:
+                m.move_joints(scan)
+            arr = self.fresh_cups()
+            if arr is None:
+                self.get_logger().error('No fresh /cups. Is cup_perception running?')
+                return
+            if not table_set:
+                self.table_z = arr.table_z
+                self.scene.setup_static(self.table_z, self.gripper_model.length,
+                                        self.gripper_width, self.camera_box)
+                table_set = True
+
+            cups = [c for c in arr.cups if c.confidence >= self.min_conf
+                    and np.linalg.norm(np3(c.footprint_center)[:2] - self.stack_xy) > 0.12
+                    and not self._failed_twice(c)]
+            targets = [c for c in cups if STATE_NAMES[c.state] in self.allowed]
+            self.get_logger().info(
+                f'Saw {len(arr.cups)} cups ({", ".join(STATE_NAMES[c.state] for c in arr.cups)}); '
+                f'{len(targets)} to pick. Table z {arr.table_z:.3f}')
+            if not targets:
+                self.get_logger().info('Nothing left to pick. Done.')
+                break
+
+            if self.dry_run:
+                self._dry_run(targets, cups)
+                return
+
+            target = max(targets, key=lambda c: np.linalg.norm(np3(c.footprint_center)[:2]))
+            others = [c for c in cups if c is not target]
+            plan = self.plan(target, others)
+            if plan is None:
+                self._mark_failed(target)
+                continue
+            self.publish_plan([plan])
+            if self.execute(plan, target):
+                self.stack_count += 1
+                picked += 1
+                self.get_logger().info(f'Stacked cup {picked}. Stack now {self.stack_count}.')
+            else:
+                self._mark_failed(target)
+                self._recover(scan)
+            if self.max_cups and picked >= self.max_cups:
+                break
+        if not self.dry_run:
+            m.move_joints(scan)
+        self.get_logger().info(f'Finished: {picked} cup(s) stacked.')
+
+    def _scan_pose(self) -> JointState:
+        js = JointState()
+        if len(self.scan_joints) == 6:
+            js.name, js.position = list(ARM_JOINTS), [float(v) for v in self.scan_joints]
+            self.get_logger().info('Moving to scan_joints from config')
+            if not self.dry_run:
+                self.motion.move_joints(js)
+            return js
+        cur = self.motion.joint_state()
+        d = dict(zip(cur.name, cur.position))
+        js.name = list(ARM_JOINTS)
+        js.position = [d[n] for n in ARM_JOINTS]
+        self.get_logger().info(
+            'Recorded current pose as scan pose. To reuse it, set in params.yaml:\n'
+            f'    scan_joints: [{", ".join(f"{p:.4f}" for p in js.position)}]')
+        return js
+
+    # ------------------------------------------------------------------ planning
+    def _cup_pose(self, c: Cup) -> gg.CupPose:
+        return gg.CupPose(np3(c.rim_center), np3(c.axis), c.rim_radius, c.length,
+                          STATE_NAMES[c.state])
+
+    def _obstacle(self, c: Cup):
+        h = 2 * c.rim_radius if c.state == Cup.TOPPLED else max(c.length, 0.03)
+        return (np3(c.footprint_center)[:2], c.footprint_radius, h)
+
+    def plan(self, target: Cup, others):
+        cup = self._cup_pose(target)
+        obstacles = [(o[0], o[1]) for o in map(self._obstacle, others)]
+        stack_top = gg.stack_rim_z(self.table_z, self.cup_height, self.stack_count, self.pitch)
+        self.scene.set_cups(self.table_z, [self._obstacle(c) for c in others],
+                            (self.stack_xy, self.cup_rim_r + 0.005, stack_top - self.table_z))
+        g_model = self.gripper_model
+        seed = self.motion.joint_state()
+
+        for g in gg.grasp_candidates(cup, g_model, self.depth, self.standoff, obstacles):
+            p = PickPlacePlan()
+            p.grasp = g
+            pre = g.wrist_pose(g_model, fingertip=g.pregrasp)
+            p.pregrasp_js = self.motion.ik(*pre, seed=seed)
+            if p.pregrasp_js is None:
+                continue
+            p.grasp_pose = g.wrist_pose(g_model)
+            if self.motion.ik(*p.grasp_pose, seed=p.pregrasp_js, avoid_collisions=False) is None:
+                continue
+            lift_f = g.fingertip.copy()
+            lift_f[2] = max(lift_f[2] + 0.05, self.table_z + self.carry_height)
+            p.lift_pose = g.wrist_pose(g_model, fingertip=lift_f)
+            lift_js = self.motion.ik(*p.lift_pose, seed=p.pregrasp_js)
+            if lift_js is None:
+                continue
+            p.lift_js = lift_js
+            rot_hold = g.rot
+            if cup.state == 'toppled':
+                rot_hold = gg.rotate_approach_down(g.rot)
+                p.reorient_pose = g.wrist_pose(g_model, fingertip=lift_f, rot=rot_hold)
+                p.reorient_js = self.motion.ik(*p.reorient_pose, seed=lift_js)
+                if p.reorient_js is None:
+                    continue
+            if self._plan_place(p, g, rot_hold, stack_top, seed=lift_js):
+                p.fingertips = [g.pregrasp, g.fingertip, lift_f]
+                self.get_logger().info(
+                    f'Planned {cup.state} cup at {np.round(cup.rim_center, 3)}, '
+                    f'pinch {np.round(g.fingertip, 3)}')
+                return p
+        self.get_logger().warn(f'No reachable grasp for {cup.state} cup at '
+                               f'{np.round(cup.rim_center, 3)}')
+        return None
+
+    def _plan_place(self, p: PickPlacePlan, g: gg.Grasp, rot_hold: R, stack_top, seed):
+        rel_z = gg.release_rim_z(stack_top, self.pitch, self.depth, self.release_clearance)
+        above_z = max(rel_z, stack_top + self.cup_height + 0.03)
+        # The held cup keeps its orientation; we may spin the wrist about z to reach the stack.
+        for yaw in (0.0, np.pi / 2, -np.pi / 2, np.pi):
+            rot = R.from_euler('z', yaw) * rot_hold
+            if gg.held_cup_axis(g, rot)[2] < 0.95:
+                continue                       # cup would not be mouth-up
+            f_rel = gg.place_fingertip(g, rot, [*self.stack_xy, rel_z])
+            f_above = gg.place_fingertip(g, rot, [*self.stack_xy, above_z])
+            above = g.wrist_pose(self.gripper_model, fingertip=f_above, rot=rot)
+            js = self.motion.ik(*above, seed=seed)
+            if js is None:
+                continue
+            release = g.wrist_pose(self.gripper_model, fingertip=f_rel, rot=rot)
+            if self.motion.ik(*release, seed=js, avoid_collisions=False) is None:
+                continue
+            p.above_stack_js, p.above_stack_pose, p.release_pose = js, above, release
+            p.fingertips += [f_above, f_rel]
+            return True
+        return False
+
+    # ------------------------------------------------------------------ execution
+    def execute(self, p: PickPlacePlan, target: Cup) -> bool:
+        m, grip = self.motion, self.gripper
+        g = p.grasp
+        # Held cup in the tool frame: center halfway down the axis from the rim.
+        u_tool = g.rot.inv().apply(-g.approach)
+        center_tool = g.cup_offset_tool - 0.5 * target.length * u_tool
+
+        def close_and_attach():
+            ok = grip.close()
+            self.scene.attach_cup(center_tool, u_tool, target.rim_radius, target.length)
+            return ok
+
+        def release_and_detach():
+            ok = grip.open()
+            self.scene.detach_cup()
+            return ok
+
+        steps = [
+            ('pre-grasp', lambda: m.move_joints(p.pregrasp_js)),
+            ('approach', lambda: m.move_linear([p.grasp_pose])),
+            ('close', close_and_attach),
+            ('lift', lambda: m.move_linear([p.lift_pose], 0.9, avoid_collisions=False)
+             or m.move_joints(p.lift_js)),
+        ]
+        if target.state == Cup.TOPPLED:
+            steps.append(('rotate mouth-up', lambda: m.move_linear([p.reorient_pose], 0.9)
+                          or m.move_joints(p.reorient_js)))
+        steps += [
+            ('to stack', lambda: m.move_joints(p.above_stack_js)),
+            # The held cup goes inside the stack's top cup by design, so no collision check.
+            ('lower', lambda: m.move_linear([p.release_pose], avoid_collisions=False)),
+            ('release', release_and_detach),
+            ('retreat', lambda: m.move_linear([p.above_stack_pose], 0.9)),
+        ]
+        for name, fn in steps:
+            self.get_logger().info(f'-> {name}')
+            if not fn():
+                self.get_logger().error(f'Step "{name}" failed')
+                return False
+        return True
+
+    def _recover(self, scan):
+        """Back off safely: open, go up, return to the scan pose."""
+        self.gripper.open()
+        self.scene.detach_cup()
+        if not self.motion.move_joints(scan):
+            self.get_logger().error('Could not return to scan pose. Freedrive the arm and restart.')
+
+    def _mark_failed(self, c: Cup):
+        self.failed_xy.append(np3(c.footprint_center)[:2])
+
+    def _failed_twice(self, c: Cup):
+        xy = np3(c.footprint_center)[:2]
+        return sum(np.linalg.norm(xy - f) < 0.03 for f in self.failed_xy) >= 2
+
+    # ------------------------------------------------------------------ dry run / RViz
+    def _dry_run(self, targets, cups):
+        plans = []
+        for t in sorted(targets, key=lambda c: -np.linalg.norm(np3(c.footprint_center)[:2])):
+            p = self.plan(t, [c for c in cups if c is not t])
+            if p is not None:
+                plans.append(p)
+        self.get_logger().info(f'Dry run: planned {len(plans)}/{len(targets)} cups. '
+                               'See /grasp_plan and /grasp_wrist_poses in RViz.')
+        for _ in range(20):                   # keep republishing for a while for RViz
+            self.publish_plan(plans)
+            time.sleep(0.5)
+
+    def publish_plan(self, plans):
+        ma, pa = MarkerArray(), PoseArray()
+        pa.header.frame_id = 'base_link'
+        clear = Marker()
+        clear.action = Marker.DELETEALL
+        ma.markers.append(clear)
+        i = 0
+        for p in plans:
+            line = Marker(type=Marker.LINE_STRIP, ns='fingertip_path', id=i)
+            line.header.frame_id = 'base_link'
+            line.scale.x = 0.004
+            line.color.r, line.color.g, line.color.b, line.color.a = 0.2, 0.6, 1.0, 1.0
+            line.points = [Point(x=float(f[0]), y=float(f[1]), z=float(f[2]))
+                           for f in p.fingertips]
+            ma.markers.append(line)
+            jaw = Marker(type=Marker.ARROW, ns='jaw_axis', id=i)
+            jaw.header.frame_id = 'base_link'
+            f, n = p.grasp.fingertip, p.grasp.jaw
+            jaw.points = [Point(x=float(v[0]), y=float(v[1]), z=float(v[2]))
+                          for v in (f - 0.025 * n, f + 0.025 * n)]
+            jaw.scale = Vector3(x=0.003, y=0.008, z=0.01)
+            jaw.color.r, jaw.color.a = 1.0, 1.0
+            ma.markers.append(jaw)
+            for pose in (p.grasp_pose, p.release_pose):
+                pa.poses.append(make_pose(*pose))
+            i += 1
+        self.plan_pub.publish(ma)
+        self.wrist_pub.publish(pa)
+
+
+def main(args=None):
+    rclpy.init(args=args)
+    node = StackTask()
+    executor = MultiThreadedExecutor(num_threads=4)
+    executor.add_node(node)
+    worker = threading.Thread(target=node.run, daemon=True)
+    worker.start()
+    try:
+        while rclpy.ok() and worker.is_alive():
+            executor.spin_once(timeout_sec=0.1)
+    except KeyboardInterrupt:
+        pass
+    node.destroy_node()
+    rclpy.try_shutdown()
+
+
+if __name__ == '__main__':
+    main()
