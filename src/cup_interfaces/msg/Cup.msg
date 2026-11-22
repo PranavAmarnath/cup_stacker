@@ -1,8 +1,7 @@
 # One detected cup, in the frame given by CupArray.header (base_link).
 uint8 UPRIGHT=0
 uint8 TOPPLED=1
-uint8 INVERTED=2
-uint8 UNKNOWN=3
+uint8 UNKNOWN=2
 
 uint8 state
 string cup_type                    # name from the cup_names parameter

@@ -3,10 +3,12 @@
 UR7e + Robotiq Hand-E + wrist RealSense. Finds Solo cups scattered on the table, rights the
 toppled ones, and nests them all on one stack outside the workspace.
 
+**Scope:** cups are upright or on their side, and not touching each other.
+
 ```
 src/
   cup_interfaces/     Cup.msg, CupArray.msg
-  cup_perception/     point cloud -> cups (upright / toppled / inverted, rim pose)
+  cup_perception/     point cloud -> cups (upright / toppled, rim pose)
   cup_manipulation/   grasp math, MoveIt helpers, stacking task, launch + config
 tools/                offline scripts (synthetic scenes, clouds saved in the lab)
 ```
@@ -17,14 +19,14 @@ tools/                offline scripts (synthetic scenes, clouds saved in the lab
 1. Transform the cloud to `base_link` (Lab 5 wrist camera TF).
 2. Find the table height near `table_z` (TABLE_Z changes between arms, so it is measured every frame and you get a warning if the config is off by > 1.5 cm).
 3. Build a top-down **height map** (3 mm pixels, value = height above table).
-4. Threshold + OpenCV contours: one blob per cup. Blobs too big for one cup (touching cups) are split at their narrow neck.
+4. Threshold + OpenCV contours: one blob per cup.
 5. Classify each blob:
-   - round footprint + low center (camera sees into the cup) → **upright**
-   - round footprint + high center (closed bottom on top) → **inverted**
+   - round footprint → **upright**
    - trapezoid footprint → **toppled**. The rim end is the one that is both wider and taller.
+   - anything else (e.g. two touching cups merged into one blob) → **unknown**, never picked.
 6. Output rim center, opening axis (base → rim, tilted up by the cone half-angle for toppled cups) and rim radius.
 
-The trapezoid idea works, but the 2D outline alone is weak: a slightly elongated round blob looks like a short trapezoid. Using the height map as well (center height for upright vs inverted, width *and* height slope for which end is open) makes it much more robust.
+The trapezoid idea works, but the 2D outline alone is weak: a slightly elongated round blob looks like a short trapezoid. Using the height map as well (width *and* height slope for which end is open, plus a length check against the cup size) makes it much more robust.
 
 **Grasp** (`cup_manipulation/grasp_geometry.py`): one model for both cases. Pinch the rim wall, one finger inside and one outside, `grasp_depth` below the rim, with the tool pointing *into* the cup:
 - Upright: tool points down (Lab 5 orientation); the rim point is chosen away from neighboring cups and toward the robot.
@@ -77,14 +79,14 @@ All go in `src/cup_manipulation/config/params.yaml`.
 3. **jaw_axis_angle_deg.** Which `wrist_3_link` axis the fingers close along (90 = +y). Run phase 3 and check the red jaw arrow in RViz is radial on the rim; if it's tangential, use 0.
 4. **Cup dimensions and nest_pitch.** Measure rim/base diameter, height, and rim-to-rim height of two nested cups.
 5. **Stack location.** Put the first cup outside the workspace box, read its xy from `/cups` (or the markers), set `stack_x/stack_y`. Make sure it's reachable.
-6. **Record clouds for home.** `ros2 launch cup_manipulation bringup.launch.py task:=false dump_dir:=$HOME/cup_clouds`, then arrange cups in many layouts (upright, toppled in all directions, touching). Copy the `.npy` files out and tune perception at home with `tools/run_on_npy.py`.
+6. **Record clouds for home.** `ros2 launch cup_manipulation bringup.launch.py task:=false dump_dir:=$HOME/cup_clouds`, then arrange cups in many layouts (upright, toppled in all directions, close together but not touching). Copy the `.npy` files out and tune perception at home with `tools/run_on_npy.py`.
 7. **Gripper state.** `/toggle_gripper` only toggles. Open the gripper before starting (or set `gripper_starts_open: false`).
 
 ## Offline (no robot)
 
 ```bash
 pip install numpy scipy opencv-python pytest
-pytest src/                                  # 32 tests: detector + grasp math
+pytest src/                                  # 20 tests: detector + grasp math
 python3 tools/synth_demo.py --random 6       # synthetic scene -> synth_debug.png
 python3 tools/run_on_npy.py ~/cup_clouds/*.npy --table-z -0.16
 ```

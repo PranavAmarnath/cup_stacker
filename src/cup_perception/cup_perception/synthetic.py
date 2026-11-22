@@ -36,8 +36,6 @@ def place_cup(spec: CupSpec, state: str, xy, yaw: float, table_z: float) -> np.n
     p = cup_surface(spec)
     if state == "upright":
         rot = R.identity()
-    elif state == "inverted":
-        rot = R.from_euler("x", np.pi)
     elif state == "toppled":
         beta = spec.half_angle
         rot = R.from_euler("z", yaw) * R.from_euler("y", np.pi / 2 - beta)
@@ -60,8 +58,6 @@ def true_pose(spec: CupSpec, state: str, xy, yaw: float, table_z: float):
     # Same transform as place_cup, applied to the base and rim centers.
     if state == "upright":
         rot = R.identity()
-    elif state == "inverted":
-        rot = R.from_euler("x", np.pi)
     else:
         rot = R.from_euler("z", yaw) * R.from_euler("y", np.pi / 2 - spec.half_angle)
     raw = rot.apply(cup_surface(spec))

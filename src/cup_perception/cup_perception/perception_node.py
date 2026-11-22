@@ -28,9 +28,9 @@ from tf2_ros import Buffer, TransformException, TransformListener
 
 from cup_interfaces.msg import Cup, CupArray
 from cup_perception.cup_detector import (CupSpec, DetectorParams, detect_cups, draw_debug,
-                                         UPRIGHT, TOPPLED, INVERTED)
+                                         UPRIGHT, TOPPLED)
 
-STATE_TO_MSG = {UPRIGHT: Cup.UPRIGHT, TOPPLED: Cup.TOPPLED, INVERTED: Cup.INVERTED}
+STATE_TO_MSG = {UPRIGHT: Cup.UPRIGHT, TOPPLED: Cup.TOPPLED}
 
 
 class CupPerception(Node):
@@ -56,7 +56,6 @@ class CupPerception(Node):
                      float(dp('workspace_y_max', 0.85).value)),
             resolution=float(dp('resolution', 0.003).value),
             min_object_height=float(dp('min_object_height', 0.012).value),
-            center_ratio_upright=float(dp('center_ratio_upright', 0.6).value),
             cup_specs=specs,
         )
 
@@ -143,7 +142,7 @@ class CupPerception(Node):
         clear.action = Marker.DELETEALL
         ma.markers.append(clear)
         colors = {Cup.UPRIGHT: (0.1, 0.9, 0.1), Cup.TOPPLED: (1.0, 0.6, 0.0),
-                  Cup.INVERTED: (0.9, 0.1, 0.9), Cup.UNKNOWN: (0.5, 0.5, 0.5)}
+                  Cup.UNKNOWN: (0.5, 0.5, 0.5)}
         for i, c in enumerate(arr.cups):
             col = colors[c.state]
             rim = np.array([c.rim_center.x, c.rim_center.y, c.rim_center.z])
@@ -169,8 +168,7 @@ class CupPerception(Node):
             txt.pose.orientation.w = 1.0
             txt.scale.z = 0.025
             txt.color.r = txt.color.g = txt.color.b = txt.color.a = 1.0
-            names = {Cup.UPRIGHT: 'upright', Cup.TOPPLED: 'toppled',
-                     Cup.INVERTED: 'inverted', Cup.UNKNOWN: '?'}
+            names = {Cup.UPRIGHT: 'upright', Cup.TOPPLED: 'toppled', Cup.UNKNOWN: '?'}
             txt.text = f'{i} {names[c.state]} {c.confidence:.2f}'
             ma.markers.append(txt)
         self.marker_pub.publish(ma)

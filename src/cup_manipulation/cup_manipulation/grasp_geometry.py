@@ -38,7 +38,7 @@ class CupPose:
     axis: np.ndarray        # base -> rim
     rim_radius: float
     length: float
-    state: str              # 'upright' | 'toppled' | 'inverted'
+    state: str              # 'upright' | 'toppled'
 
 
 @dataclass

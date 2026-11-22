@@ -5,7 +5,7 @@
     python3 tools/synth_demo.py --random 6 --seed 3
 
 No ROS needed. Green = upright, orange = toppled (arrow points out of the opening),
-magenta = inverted. Red dot = rim center the grasp is planned from.
+gray = unknown. Red dot = rim center the grasp is planned from.
 """
 import argparse
 import os

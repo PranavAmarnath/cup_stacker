@@ -35,8 +35,7 @@ from cup_manipulation.scene import Scene
 
 ARM_JOINTS = ['shoulder_pan_joint', 'shoulder_lift_joint', 'elbow_joint',
               'wrist_1_joint', 'wrist_2_joint', 'wrist_3_joint']
-STATE_NAMES = {Cup.UPRIGHT: 'upright', Cup.TOPPLED: 'toppled', Cup.INVERTED: 'inverted',
-               Cup.UNKNOWN: 'unknown'}
+STATE_NAMES = {Cup.UPRIGHT: 'upright', Cup.TOPPLED: 'toppled', Cup.UNKNOWN: 'unknown'}
 PHASES = {
     1: (['upright'], 1, False),
     2: (['upright'], 0, False),

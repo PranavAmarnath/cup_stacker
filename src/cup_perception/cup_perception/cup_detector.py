@@ -6,10 +6,12 @@ Pipeline
 2. make_height_map: top-down image, each pixel = max height above the table.
 3. Threshold + contours: one blob per cup (OpenCV).
 4. Classify each blob from its shape and height profile:
-     upright  -> round footprint, low center (you see down into the cup)
-     inverted -> round footprint, high center (closed bottom on top)
+     upright  -> round footprint
      toppled  -> trapezoid footprint; the wider and taller end is the rim
+     unknown  -> anything else (e.g. touching cups merged into one blob); never picked
 5. Pose: rim center, opening axis (base -> rim), rim radius.
+
+Scope: cups are upright or on their side, and not touching each other.
 
 Everything is in meters, in the robot base frame (base_link).
 """
@@ -22,7 +24,6 @@ import numpy as np
 
 UPRIGHT = "upright"
 TOPPLED = "toppled"
-INVERTED = "inverted"
 UNKNOWN = "unknown"
 
 
@@ -52,10 +53,10 @@ class DetectorParams:
     resolution: float = 0.003             # height-map pixel size (m)
     min_object_height: float = 0.012      # above table to count as "object"
     min_area: float = 0.0015              # m^2, smaller blobs are noise
-    max_area: float = 0.030               # m^2, bigger blobs are merged cups / junk
+    max_area: float = 0.020               # m^2, bigger blobs are merged cups / junk
     round_fill: float = 0.70              # blob area / enclosing-circle area above this = round
     round_aspect: float = 1.15            # minAreaRect long/short below this = round
-    center_ratio_upright: float = 0.6     # center height / top height below this = upright (open)
+    length_tol: float = 0.30              # toppled blob length must be within 30% of a cup height
     cup_specs: list = field(default_factory=lambda: [SOLO_16OZ])
 
 
@@ -164,52 +165,15 @@ def detect_cups(points: np.ndarray, params: DetectorParams):
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
 
     px_area = params.resolution ** 2
-    # Largest footprint one cup can have: upright circle or toppled trapezoid.
-    one_cup = max(max(np.pi * s.rim_radius ** 2, s.height * (s.rim_radius + s.base_radius))
-                  for s in params.cup_specs)
     cups = []
     for cnt in contours:
         area = cv2.contourArea(cnt) * px_area
         if not (params.min_area <= area <= params.max_area):
             continue
-        parts = _split_touching(cnt, mask.shape, params) if area > 1.35 * one_cup else [cnt]
-        for part in parts:
-            if cv2.contourArea(part) * px_area < params.min_area:
-                continue
-            det = _classify_blob(part, hm, table_z, params)
-            if det is not None:
-                cups.append(det)
+        det = _classify_blob(cnt, hm, table_z, params)
+        if det is not None:
+            cups.append(det)
     return cups, table_z, hm
-
-
-def _split_touching(cnt, shape, p: DetectorParams):
-    """Split a blob of touching cups.
-
-    Each cup's footprint has a "core" far from the blob edge (the middle of a circle, the
-    spine of a trapezoid), and the narrow neck where two cups touch is not part of any core.
-    Every blob pixel then goes to its nearest core (a Voronoi split, which is the straight
-    bisector for two touching circles).
-    """
-    blob = np.zeros(shape, np.uint8)
-    cv2.drawContours(blob, [cnt], -1, 255, thickness=-1)
-    dist = cv2.distanceTransform(blob, cv2.DIST_L2, 5)
-    r_min = min(s.base_radius for s in p.cup_specs) / p.resolution
-    cores = (dist > max(0.75 * r_min, 0.6 * dist.max())).astype(np.uint8)
-    n, labels = cv2.connectedComponents(cores)
-    if n <= 2:                               # background + one core: not splittable
-        return [cnt]
-    # distance from every pixel to each core, then nearest core wins
-    d_to = np.stack([cv2.distanceTransform((labels != k).astype(np.uint8), cv2.DIST_L2, 5)
-                     for k in range(1, n)])
-    owner = np.argmin(d_to, axis=0) + 1
-    out = []
-    for k in range(1, n):
-        m = ((owner == k) & (blob > 0)).astype(np.uint8)
-        m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
-        cs, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
-        if cs:
-            out.append(max(cs, key=cv2.contourArea))
-    return out or [cnt]
 
 
 def _classify_blob(cnt, hm: HeightMap, table_z: float, p: DetectorParams):
@@ -233,35 +197,32 @@ def _classify_blob(cnt, hm: HeightMap, table_z: float, p: DetectorParams):
     feats = dict(area=area, fill=fill, aspect=aspect, h_top=h_top, r_enc=r_enc)
 
     if fill > p.round_fill and aspect < p.round_aspect:
-        # Round footprint: upright or inverted. Fit the rim circle to the outline.
+        # Round footprint: upright. Fit a circle to the outline, then refine it on the rim
+        # ring itself (tallest pixels near the edge); the outline is widened by depth noise
+        # and the morphology.
         cnt_xy = hm.px_to_xy(cnt[:, 0, 0], cnt[:, 0, 1])
         c_xy, r_fit = fit_circle(cnt_xy)
         d = np.linalg.norm(xy - c_xy, axis=1)
-        center_h = float(np.median(h[d < 0.4 * r_fit])) if np.any(d < 0.4 * r_fit) else h_top
-        ratio = center_h / max(h_top, 1e-6)
-        feats["center_ratio"] = ratio
-        if ratio < p.center_ratio_upright:
-            # Refine on the rim ring itself (tallest pixels near the edge); the outline is
-            # widened by depth noise and the morphology.
-            ring = (h > 0.85 * h_top) & (d > 0.6 * r_fit)
-            if ring.sum() > 30:
-                c_xy, r_fit = fit_circle(xy[ring])
-                d = np.linalg.norm(xy - c_xy, axis=1)
+        ring = (h > 0.85 * h_top) & (d > 0.6 * r_fit)
+        if ring.sum() > 30:
+            c_xy, r_fit = fit_circle(xy[ring])
+            d = np.linalg.norm(xy - c_xy, axis=1)
+        # Confidence: an open cup seen from above has a low center (you see into it).
+        center = d < 0.4 * r_fit
+        center_ratio = float(np.median(h[center])) / max(h_top, 1e-6) if center.any() else 1.0
+        feats["center_ratio"] = center_ratio
         spec = _nearest_spec(p.cup_specs, rim_radius=r_fit)
-        if ratio < p.center_ratio_upright:
-            state, axis = UPRIGHT, np.array([0.0, 0.0, 1.0])
-            rim_z = table_z + float(np.percentile(h[d > 0.7 * r_fit], 90))
-            conf = 1.0 - ratio / p.center_ratio_upright
-        else:
-            state, axis = INVERTED, np.array([0.0, 0.0, -1.0])
-            rim_z = table_z
-            conf = (ratio - p.center_ratio_upright) / (1 - p.center_ratio_upright)
-        return CupDetection(state, np.array([c_xy[0], c_xy[1], rim_z]), axis, r_fit,
-                            h_top, spec.name, float(np.clip(conf, 0, 1)), c_xy, r_enc,
-                            cnt, feats)
+        rim_z = table_z + float(np.percentile(h[d > 0.7 * r_fit], 90))
+        return CupDetection(UPRIGHT, np.array([c_xy[0], c_xy[1], rim_z]),
+                            np.array([0.0, 0.0, 1.0]), r_fit, h_top, spec.name,
+                            float(np.clip(1.0 - center_ratio, 0, 1)), c_xy, r_enc, cnt, feats)
 
     if aspect >= 1.05:
-        return _toppled_pose(xy, h, table_z, p, cnt, enc_xy, r_enc, feats)
+        det = _toppled_pose(xy, h, table_z, p, cnt, enc_xy, r_enc, feats)
+        if det is not None:
+            spec = next(s for s in p.cup_specs if s.name == det.cup_type)
+            if abs(det.length - spec.height) <= p.length_tol * spec.height:
+                return det
 
     return CupDetection(UNKNOWN, np.array([*enc_xy, table_z + h_top]), np.zeros(3), r_enc,
                         h_top, "", 0.0, enc_xy, r_enc, cnt, feats)
@@ -332,8 +293,7 @@ def draw_debug(hm: HeightMap, cups, max_h: float = 0.13) -> np.ndarray:
     img = np.clip(hm.h / max_h * 255, 0, 255).astype(np.uint8)
     img = cv2.applyColorMap(img, cv2.COLORMAP_VIRIDIS)
     img[hm.h <= 0] = (30, 30, 30)
-    colors = {UPRIGHT: (0, 255, 0), TOPPLED: (0, 165, 255), INVERTED: (255, 0, 255),
-              UNKNOWN: (128, 128, 128)}
+    colors = {UPRIGHT: (0, 255, 0), TOPPLED: (0, 165, 255), UNKNOWN: (128, 128, 128)}
 
     def to_px(xy):
         return (int((xy[0] - hm.x0) / hm.res), int((xy[1] - hm.y0) / hm.res))
