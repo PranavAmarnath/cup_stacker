@@ -5,6 +5,7 @@ RViz, adjust camera_xyz / camera_rpy in params.yaml rather than editing this fil
 """
 import numpy as np
 import rclpy
+from rclpy.executors import ExternalShutdownException
 from geometry_msgs.msg import TransformStamped
 from rclpy.node import Node
 from scipy.spatial.transform import Rotation as R
@@ -47,7 +48,7 @@ def main():
     node = CameraTF()
     try:
         rclpy.spin(node)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, ExternalShutdownException):
         pass
     node.destroy_node()
     rclpy.try_shutdown()

@@ -21,7 +21,7 @@ import rclpy
 from geometry_msgs.msg import Point, PoseArray, Vector3
 from rcl_interfaces.msg import ParameterDescriptor
 from rclpy.callback_groups import ReentrantCallbackGroup
-from rclpy.executors import MultiThreadedExecutor
+from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.time import Time
 from scipy.spatial.transform import Rotation as R
@@ -259,21 +259,29 @@ class StackTask(Node):
             self.get_logger().warn(
                 'Camera mount cannot point up for this sideways grasp because the fingers do '
                 'not close along the axis the mount sticks out of. Check jaw_axis_angle_deg.')
+        fails = {}
+
+        def fail(step):
+            fails[step] = fails.get(step, 0) + 1
+
         for g in cands:
             p = PickPlacePlan()
             p.grasp = g
             pre = g.wrist_pose(g_model, fingertip=g.pregrasp)
             p.pregrasp_js = self.motion.ik(*pre, seed=seed)
             if p.pregrasp_js is None:
+                fail('pre-grasp IK')
                 continue
             p.grasp_pose = g.wrist_pose(g_model)
             if self.motion.ik(*p.grasp_pose, seed=p.pregrasp_js, avoid_collisions=False) is None:
+                fail('grasp IK')
                 continue
             lift_f = g.fingertip.copy()
             lift_f[2] = max(lift_f[2] + 0.05, self.table_z + self.carry_height)
             p.lift_pose = g.wrist_pose(g_model, fingertip=lift_f)
             lift_js = self.motion.ik(*p.lift_pose, seed=p.pregrasp_js)
             if lift_js is None:
+                fail('lift IK')
                 continue
             p.lift_js = lift_js
             rot_hold = g.rot
@@ -282,16 +290,20 @@ class StackTask(Node):
                 p.reorient_pose = g.wrist_pose(g_model, fingertip=lift_f, rot=rot_hold)
                 p.reorient_js = self.motion.ik(*p.reorient_pose, seed=lift_js)
                 if p.reorient_js is None:
+                    fail('mouth-up IK')
                     continue
             place_seed = p.reorient_js if p.reorient_js is not None else lift_js
-            if self._plan_place(p, g, rot_hold, stack_top, seed=place_seed):
+            if not self._plan_place(p, g, rot_hold, stack_top, seed=place_seed):
+                fail('stack IK')
+            else:
                 p.fingertips = [g.pregrasp, g.fingertip, lift_f]
                 self.get_logger().info(
                     f'Planned {cup.state} cup at {np.round(cup.rim_center, 3)}, '
                     f'pinch {np.round(g.fingertip, 3)}')
                 return p
         self.get_logger().warn(f'No reachable grasp for {cup.state} cup at '
-                               f'{np.round(cup.rim_center, 3)}')
+                               f'{np.round(cup.rim_center, 3)} ({len(cands)} candidates; '
+                               f'failed at: {fails})')
         return None
 
     def _plan_place(self, p: PickPlacePlan, g: gg.Grasp, rot_hold: R, stack_top, seed):
@@ -425,8 +437,9 @@ def main(args=None):
     try:
         while rclpy.ok() and worker.is_alive():
             executor.spin_once(timeout_sec=0.1)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, ExternalShutdownException):
         pass
+    executor.shutdown(timeout_sec=1.0)
     node.destroy_node()
     rclpy.try_shutdown()
 

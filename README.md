@@ -115,7 +115,7 @@ Needs `ur_robot_driver` in the container (`ros2 pkg prefix ur_robot_driver`). On
 ```bash
 ros2 launch ur_robot_driver ur_control.launch.py ur_type:=ur7e robot_ip:=192.168.56.101 use_fake_hardware:=true initial_joint_controller:=joint_trajectory_controller launch_rviz:=false
 ```
-(newer driver versions call it `use_mock_hardware:=true`)
+(verified with ur_robot_driver 2.16 / MoveIt 2.5.10 on Humble; some driver versions call it `use_mock_hardware:=true`)
 ```bash
 ros2 launch cup_manipulation bringup.launch.py realsense:=false task:=false
 ```
@@ -143,6 +143,9 @@ python3 tools/run_on_npy.py ~/cup_clouds/*.npy --table-z -0.16
 The synthetic clouds are idealized (no shadows, perfect overhead view, no reflections). They check the logic, not the tuning. Real clouds from step 6 are what matter.
 
 ## Known risks
+
+- **The "computer" obstacle from Lab 5 blocks the back of the workspace.** In simulation, an upright cup at y = 0.72 was unplannable with Lab 5's computer box (y 0.875 to 1.125, up to z = 0.52) and fine without it. In the lab, check that box against the real computer in RViz (MotionPlanning → Scene Objects) and fix `obstacle_boxes`; if the box is right, keep cups nearer the robot (in the default scene y = 0.48 worked, y = 0.72 did not) and lower `workspace_y_max` to match.
+- **Toppled cups whose mouth faces away from the robot near the far edge are out of reach.** Going in through the opening puts the wrist beyond the UR7e's 0.85 m reach (the log says `failed at: {'pre-grasp IK': 1}`). Turn those cups toward the robot, or keep toppled cups closer.
 
 - **Upright cup grasp is the core risk.** A 16 oz Solo rim wall is thin and flexible; check that the Hand-E's closing force doesn't crush it and that the cup doesn't swing off when carried.
 - **Toppled grasp** needs the camera mount to clear the table with the tool horizontal. The planner tries both wrist rolls and MoveIt rejects the one that hits the table. If neither works, lower `grasp_depth` or tilt the approach.

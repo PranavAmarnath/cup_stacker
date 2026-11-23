@@ -10,6 +10,7 @@ scene: "default" (2 upright + 2 toppled) or "random:<n>:<seed>".
 """
 import numpy as np
 import rclpy
+from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.time import Time
 from scipy.spatial.transform import Rotation as R
@@ -111,7 +112,7 @@ def main(args=None):
     node = FakeCups()
     try:
         rclpy.spin(node)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, ExternalShutdownException):
         pass
     node.destroy_node()
     rclpy.try_shutdown()
