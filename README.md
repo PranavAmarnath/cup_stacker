@@ -50,6 +50,11 @@ The trapezoid idea works, but the 2D outline alone is weak: a slightly elongated
 
 ## Build
 
+Everything runs inside the lab's ROS 2 container. Enter it first, in every terminal:
+```bash
+distrobox enter ros2
+```
+Then, once:
 ```bash
 git clone https://github.com/PranavAmarnath/cup_stacker.git && cd cup_stacker
 colcon build
@@ -59,7 +64,12 @@ Rerun `colcon build` after editing any file, including `params.yaml`.
 
 ## Run in Cory 105
 
-One terminal each, `source install/setup.bash` in each:
+One terminal each. In each one, enter the container and source the workspace first:
+```bash
+distrobox enter ros2
+cd cup_stacker && source install/setup.bash
+```
+Then, one per terminal:
 ```bash
 ros2 run ur7e_utils enable_comms
 ros2 run ur7e_utils tuck
