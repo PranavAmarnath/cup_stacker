@@ -107,3 +107,20 @@ def test_toppled_side_pinch_when_fingers_close_across_the_mount():
             # the mount-up hold still swings the cup mouth-up
             rot_hold = gg.rotate_approach_down(g.rot)
             assert np.allclose(gg.held_cup_axis(g, rot_hold), [0, 0, 1], atol=1e-9)
+
+
+def test_side_pinch_places_cup_center_on_stack():
+    # Left or right rim pinch (lab gripper): the fingertips must end up one rim radius off the
+    # stack axis, on the pinched side, so the cup's center (not the fingertips) is over the stack.
+    g_model = gg.GripperModel(length=0.14, jaw_axis_angle_deg=0.0, mount_dir=(-0.025, 0.13, 0))
+    target = np.array([0.45, 0.50, -0.02])
+    for yaw in np.linspace(-np.pi, np.pi, 9):
+        for g in gg.grasp_candidates(toppled_cup(yaw), g_model):
+            for spin in (0.0, np.pi / 2, -np.pi / 2, np.pi):       # wrist yaw tried at the stack
+                rot = R.from_euler('z', spin) * gg.rotate_approach_down(g.rot)
+                f = gg.place_fingertip(g, rot, target)
+                rim = f + rot.apply(g.cup_offset_tool)
+                assert np.allclose(rim, target, atol=1e-9)              # cup center on the stack
+                assert np.allclose(gg.held_cup_axis(g, rot), [0, 0, 1], atol=1e-9)
+                off = np.linalg.norm(f[:2] - target[:2])
+                assert abs(off - 0.0475) < 0.002                        # fingers on the rim wall

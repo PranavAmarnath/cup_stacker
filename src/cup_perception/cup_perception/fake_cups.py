@@ -133,7 +133,10 @@ class FakeCups(Node):
         rim = w[0] + rel.apply(c.rim_center - p0)
         axis = rel.apply(c.axis)
         if np.linalg.norm(rim[:2] - self.stack_xy) < 0.12:
-            self.get_logger().info('Released over the stack: stacked')
+            err = np.linalg.norm(rim[:2] - self.stack_xy) * 1000
+            self.get_logger().info(f'Released over the stack: stacked (cup center {err:.1f} mm '
+                                   f'from the stack axis, cup axis tilt '
+                                   f'{np.degrees(np.arccos(np.clip(axis[2], -1, 1))):.1f} deg)')
             return
         if axis[2] > 0.9:
             new = replace(c, state=UPRIGHT, axis=np.array([0.0, 0.0, 1.0]),
