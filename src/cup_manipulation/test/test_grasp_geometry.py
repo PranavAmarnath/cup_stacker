@@ -87,3 +87,23 @@ def test_toppled_grasp_puts_camera_mount_up():
         cands = gg.grasp_candidates(toppled_cup(yaw), g_model)
         assert len(cands) == 1
         assert gg.mount_up(cands[0].rot, g_model) > 0.9
+
+
+def test_toppled_side_pinch_when_fingers_close_across_the_mount():
+    # Lab gripper: at tuck the fingers close left-right (wrist_3_link x) and the camera mount
+    # sticks out along wrist_3_link +y. Then only a left/right rim pinch keeps the mount up.
+    g_model = gg.GripperModel(length=0.14, jaw_axis_angle_deg=0.0, mount_dir=(-0.025, 0.13, 0))
+    for yaw in np.linspace(-np.pi, np.pi, 9):
+        cup = toppled_cup(yaw)
+        cands = gg.grasp_candidates(cup, g_model)
+        assert len(cands) == 2                                   # left rim and right rim
+        for g in cands:
+            assert gg.mount_up(g.rot, g_model) > 0.9
+            assert abs(g.jaw[2]) < 0.05                          # fingers close horizontally
+            assert np.allclose(g.approach, -cup.axis)            # still in through the opening
+            assert abs(g.fingertip[2] - cup.rim_center[2]) < 0.005   # pinch at rim mid-height
+            # tool frame jaw axis (x) really maps onto the planned closing direction
+            assert abs(abs(g.rot.apply([1, 0, 0]) @ g.jaw) - 1) < 1e-9
+            # the mount-up hold still swings the cup mouth-up
+            rot_hold = gg.rotate_approach_down(g.rot)
+            assert np.allclose(gg.held_cup_axis(g, rot_hold), [0, 0, 1], atol=1e-9)

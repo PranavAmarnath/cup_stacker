@@ -10,7 +10,8 @@ One grasp model covers both cases:
 Upright cup:  u = +z, so the tool points straight down (Lab 5 orientation) and n is any
               horizontal direction around the rim.
 Toppled cup:  u is ~horizontal, so the tool comes in sideways through the opening and pinches
-              the top of the rim (n = "up" perpendicular to u). Rotating the tool so a points
+              the rim at the top, left or right, whichever keeps the camera mount pointing up
+              (left/right for the lab gripper). Rotating the tool so a points
               down afterwards leaves the cup hanging mouth-up, i.e. the same grasp as an
               upright cup, so placing on the stack is shared code.
 
@@ -45,8 +46,8 @@ class CupPose:
 class GripperModel:
     length: float = 0.14            # wrist_3_link origin -> fingertip (midway between the
                                     # two finger ENDS). MEASURE IT.
-    jaw_axis_angle_deg: float = 90.0  # closing direction in the wrist_3_link xy plane, from +x.
-                                      # 90 means fingers close along wrist_3_link +y. CHECK IT.
+    jaw_axis_angle_deg: float = 0.0   # closing direction in the wrist_3_link xy plane, from +x.
+                                      # 0: fingers close along wrist_3_link x (lab gripper).
     open_width: float = 0.050       # Hand-E stroke
     mount_dir: tuple = (0.0, 1.0, 0.0)  # side of wrist_3_link the camera mount sticks out of
 
@@ -128,14 +129,19 @@ def grasp_candidates(cup: CupPose, gripper: GripperModel, depth: float = 0.012,
                 g.score = score
                 out.append(g)
     elif cup.state == 'toppled':
-        # The tool is horizontal, so roll the wrist to put the camera mount on top, away
-        # from the table. Of the two rolls (fingers are symmetric), keep the mount-up one.
+        # The tool is horizontal, so the camera mount must end up on top, away from the
+        # table. Which rim point allows that depends on the fingers: if they close along the
+        # axis the mount sticks out of, pinch the top of the rim; if they close across it
+        # (the lab Hand-E: left-right at tuck, mount toward you), pinch the left or right
+        # rim. Try top/left/right with both wrist rolls and keep the mount-up ones.
         n_top = up_radial(cup.axis)
-        cands = [make_grasp(cup, n_top, gripper, depth, standoff, flip) for flip in (False, True)]
+        n_side = unit(np.cross(unit(cup.axis), n_top))     # horizontal, across the opening
+        cands = [make_grasp(cup, n, gripper, depth, standoff, flip)
+                 for n in (n_top, n_side, -n_side) for flip in (False, True)]
         for g in cands:
             g.score = mount_up(g.rot, gripper)
         best = max(g.score for g in cands)
-        out = [g for g in cands if g.score >= best - 0.1]   # both kept only if neither is up
+        out = [g for g in cands if g.score >= best - 0.1]
     else:
         return []
     out.sort(key=lambda g: -g.score)

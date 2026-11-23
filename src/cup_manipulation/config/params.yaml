@@ -39,7 +39,9 @@
     gripper_width: 0.075          # body width for the collision box
     gripper_stroke: 0.050         # MEASURE: max finger gap. Hand-E spec is 50 mm; the robot usage
                                   # guide says 31 mm. Used to keep the outer finger off neighbors.
-    jaw_axis_angle_deg: 90.0      # direction the fingers close in the wrist_3_link xy plane, from +x
+    jaw_axis_angle_deg: 0.0       # direction the fingers close in the wrist_3_link xy plane, from +x.
+                                  # 0 = wrist_3_link x: at tuck the fingers close left-right while
+                                  # the camera mount (wrist_3_link +y) points toward you.
     gripper_starts_open: true     # /toggle_gripper only toggles; open it before starting
 
     # ---- Grasp and motion -------------------------------------------------------
