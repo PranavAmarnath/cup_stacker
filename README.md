@@ -54,11 +54,10 @@ Everything runs inside the lab's ROS 2 container. Enter it first, in every termi
 ```bash
 distrobox enter ros2
 ```
-Then, once:
+Then, once, from `~/ros_workspaces`:
 ```bash
-git clone https://github.com/PranavAmarnath/cup_stacker.git && cd cup_stacker
-colcon build
-source install/setup.bash
+git clone https://github.com/PranavAmarnath/cup_stacker.git
+cd cup_stacker && colcon build
 ```
 Rerun `colcon build` after editing any file, including `params.yaml`.
 
@@ -67,7 +66,7 @@ Rerun `colcon build` after editing any file, including `params.yaml`.
 One terminal each. In each one, enter the container and source the workspace first:
 ```bash
 distrobox enter ros2
-cd cup_stacker && source install/setup.bash
+source ~/ros_workspaces/cup_stacker/install/setup.bash
 ```
 Then, one per terminal:
 ```bash
