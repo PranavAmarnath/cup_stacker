@@ -224,12 +224,16 @@ class Motion:
         self.log.error('Joint-space planning failed')
         return False
 
-    def move_linear(self, poses, min_fraction=0.95, avoid_collisions=True) -> bool:
-        traj, frac = self.cartesian(poses, avoid_collisions=avoid_collisions)
-        if traj is None or frac < min_fraction:
-            self.log.error(f'Cartesian path only {frac * 100:.0f}% feasible')
-            return False
-        return self.execute(traj)
+    def move_linear(self, poses, min_fraction=0.95, avoid_collisions=True, attempts=3) -> bool:
+        # The Cartesian path uses randomized IK too: a partial path often completes on retry.
+        for i in range(attempts):
+            traj, frac = self.cartesian(poses, avoid_collisions=avoid_collisions)
+            if traj is not None and frac >= min_fraction:
+                return self.execute(traj)
+            self.log.warn(f'Cartesian path only {frac * 100:.0f}% feasible '
+                          f'(attempt {i + 1}/{attempts})')
+        self.log.error('Cartesian path failed')
+        return False
 
 
 class Gripper:

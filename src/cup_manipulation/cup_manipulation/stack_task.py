@@ -87,8 +87,8 @@ class StackTask(Node):
         # Added to every height perception reports (camera TF height error), see README.
         self.z_offset = float(dp('perception_z_offset', 0.0).value)
         self.cup_height = float(dp('cup_height', [0.120]).value[0])
-        self.cup_rim_r = float(dp('cup_rim_radius', [0.0475]).value[0])
-        self.pitch = float(dp('nest_pitch', 0.013).value)
+        self.cup_rim_r = float(dp('cup_rim_radius', [0.04875]).value[0])
+        self.pitch = float(dp('nest_pitch', 0.0065).value)
         self.stack_xy = np.array([float(dp('stack_x', 0.45).value),
                                   float(dp('stack_y', 0.35).value)])
         self.stack_count = int(dp('stack_initial_count', 1).value)

@@ -102,7 +102,7 @@ All go in `src/cup_manipulation/config/params.yaml`.
    - If that matches the TABLE_Z perception logs (≈ −0.16): set `gripper_length` to $L$, `perception_z_offset` 0.
    - If perception reads higher by some amount $\Delta$: set `gripper_length` to $L$ and `perception_z_offset` to $-\Delta$.
 3. **jaw_axis_angle_deg.** Which `wrist_3_link` axis the fingers close along. Set to 0 (x): at tuck the fingers close left-right while the camera mount points toward you (`wrist_3_link` +y, per the Lab 5 TF and the UR7e kinematics). Confirm in phase 3 that the red jaw arrow in RViz is radial on the rim. Toppled cups are then pinched on the left or right rim so the mount faces up.
-4. **Cup dimensions and nest_pitch.** Measure rim/base diameter, height, and rim-to-rim height of two nested cups.
+4. **Cup dimensions and nest_pitch.** Done (calipers): rim 97.5 mm across the lip, base 63.3 mm, height 120 mm, nest pitch 6.5 mm, lip 3.5 × 3.8 mm. Re-measure if you change cups.
 5. **Stack location.** Put the first cup outside the workspace box, read its xy from `/cups` (or the markers), set `stack_x/stack_y`. Make sure it's reachable.
 6. **Record clouds for home.** `ros2 launch cup_manipulation bringup.launch.py task:=false dump_dir:=$HOME/cup_clouds`, then arrange cups in many layouts (upright, toppled in all directions, close together but not touching). Copy the `.npy` files out and tune perception at home with `tools/run_on_npy.py`.
 7. **Gripper stroke.** Measure the fully open finger gap and set `gripper_stroke` (the robot usage guide says 31 mm, the Hand-E spec says 50 mm).

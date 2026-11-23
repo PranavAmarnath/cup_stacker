@@ -63,8 +63,8 @@ class CupPerception(Node):
         self.dump_period = float(dp('dump_period', 2.0).value)
 
         names = list(dp('cup_names', ['solo16']).value)
-        rims = list(dp('cup_rim_radius', [0.0475]).value)
-        bases = list(dp('cup_base_radius', [0.030]).value)
+        rims = list(dp('cup_rim_radius', [0.04875]).value)
+        bases = list(dp('cup_base_radius', [0.03165]).value)
         heights = list(dp('cup_height', [0.120]).value)
         specs = [CupSpec(n, r, b, h) for n, r, b, h in zip(names, rims, bases, heights)]
 

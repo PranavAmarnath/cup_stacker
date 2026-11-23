@@ -41,7 +41,8 @@ class CupSpec:
         return float(np.arctan2(self.rim_radius - self.base_radius, self.height))
 
 
-SOLO_16OZ = CupSpec("solo16", rim_radius=0.0475, base_radius=0.030, height=0.120)
+# Measured: 97.5 mm across the rim lip, 63.3 mm base, 120 mm tall.
+SOLO_16OZ = CupSpec("solo16", rim_radius=0.04875, base_radius=0.03165, height=0.120)
 
 
 @dataclass

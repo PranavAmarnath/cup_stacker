@@ -23,12 +23,14 @@
     stack_initial_count: 1        # cups already in the stack at start (>= 1)
 
     # ---- Cups (MEASURE) -----------------------------------------------------------
-    # Parallel lists, one entry per cup type. 16 oz Solo is about 95 mm rim, 60 mm base, 120 mm tall.
+    # Parallel lists, one entry per cup type. Measured with calipers (16 oz Solo):
+    # rim 97.5 mm outer diameter across the lip, base 63.3 mm, height 120 mm,
+    # lip 3.5 mm thick x 3.8 mm tall, wall < 1 mm.
     cup_names: ["solo16"]
-    cup_rim_radius: [0.0475]
-    cup_base_radius: [0.030]
+    cup_rim_radius: [0.04875]     # outer radius across the rolled lip
+    cup_base_radius: [0.03165]
     cup_height: [0.120]
-    nest_pitch: 0.013             # MEASURE: rim-to-rim height of two nested cups
+    nest_pitch: 0.0065            # rim-to-rim height of two nested cups (measured)
 
     # ---- Gripper (MEASURE) --------------------------------------------------------
     # Convention: "fingertip" = the point midway between the two finger ENDS (not pad centers).
