@@ -108,7 +108,10 @@ class StackTask(Node):
         vel = float(dp('velocity_scale', 0.2).value)
         starts_open = bool(dp('gripper_starts_open', True).value)
 
-        self.motion = Motion(self, velocity_scale=vel)
+        # scaled_joint_trajectory_controller on the real arm; joint_trajectory_controller for
+        # the driver's fake hardware (see README "Test without the robot").
+        controller = str(dp('trajectory_controller', 'scaled_joint_trajectory_controller').value)
+        self.motion = Motion(self, velocity_scale=vel, controller=controller)
         self.gripper = Gripper(self, starts_open=starts_open)
         self.scene = Scene(self)
 
@@ -272,7 +275,8 @@ class StackTask(Node):
                 p.reorient_js = self.motion.ik(*p.reorient_pose, seed=lift_js)
                 if p.reorient_js is None:
                     continue
-            if self._plan_place(p, g, rot_hold, stack_top, seed=lift_js):
+            place_seed = p.reorient_js if p.reorient_js is not None else lift_js
+            if self._plan_place(p, g, rot_hold, stack_top, seed=place_seed):
                 p.fingertips = [g.pregrasp, g.fingertip, lift_f]
                 self.get_logger().info(
                     f'Planned {cup.state} cup at {np.round(cup.rim_center, 3)}, '

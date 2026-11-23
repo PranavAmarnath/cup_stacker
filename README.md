@@ -101,11 +101,38 @@ All go in `src/cup_manipulation/config/params.yaml`.
 6. **Record clouds for home.** `ros2 launch cup_manipulation bringup.launch.py task:=false dump_dir:=$HOME/cup_clouds`, then arrange cups in many layouts (upright, toppled in all directions, close together but not touching). Copy the `.npy` files out and tune perception at home with `tools/run_on_npy.py`.
 7. **Gripper state.** `/toggle_gripper` only toggles. Open the gripper before starting (or set `gripper_starts_open: false`).
 
+## Test without the robot (fake hardware)
+
+Runs the real task, MoveIt and planning-scene code against a simulated UR7e, with a fake camera
+and gripper (`fake_cups`: synthetic scene → real detector → `/cups`, plus a fake
+`/toggle_gripper` that "picks up" the cup nearest the fingertips). Do this before lab time;
+it catches IK/planning/collision problems that the offline tests can't.
+
+Needs `ur_robot_driver` in the container (`ros2 pkg prefix ur_robot_driver`). One terminal each:
+```bash
+ros2 launch ur_robot_driver ur_control.launch.py ur_type:=ur7e robot_ip:=192.168.56.101 use_fake_hardware:=true initial_joint_controller:=joint_trajectory_controller launch_rviz:=false
+```
+(newer driver versions call it `use_mock_hardware:=true`)
+```bash
+ros2 launch cup_manipulation bringup.launch.py realsense:=false task:=false
+```
+```bash
+P=$(ros2 pkg prefix cup_manipulation)/share/cup_manipulation/config/params.yaml
+ros2 run cup_perception fake_cups --ros-args --params-file $P -p scene:=random:4:1
+```
+```bash
+P=$(ros2 pkg prefix cup_manipulation)/share/cup_manipulation/config/params.yaml
+ros2 run cup_manipulation stack_task --ros-args --params-file $P -p phase:=all_cups -p trajectory_controller:=joint_trajectory_controller
+```
+Pass: the log ends with `Finished: 4 cup(s) stacked` and `fake_cups` logs a pick within a few mm
+of each rim center. Try several `scene:=random:<n>:<seed>` values and every phase. The fake
+cups never move, so this checks reachability and planning, not grasp physics.
+
 ## Offline (no robot)
 
 ```bash
 pip install numpy scipy opencv-python pytest
-pytest src/                                  # 20 tests: detector + grasp math
+pytest src/                                  # 22 tests: detector, grasp math, detector->grasp
 python3 tools/synth_demo.py --random 6       # synthetic scene -> synth_debug.png
 python3 tools/run_on_npy.py ~/cup_clouds/*.npy --table-z -0.16
 ```

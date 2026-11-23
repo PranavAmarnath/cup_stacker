@@ -33,6 +33,25 @@ from cup_perception.cup_detector import (CupSpec, DetectorParams, detect_cups, d
 STATE_TO_MSG = {UPRIGHT: Cup.UPRIGHT, TOPPLED: Cup.TOPPLED}
 
 
+def cups_to_msg(cups, table_z, header) -> CupArray:
+    """Detector output -> CupArray (shared with tools/fake_cups.py)."""
+    out = CupArray(header=header, table_z=float(table_z))
+    for c in cups:
+        out.cups.append(Cup(
+            state=STATE_TO_MSG.get(c.state, Cup.UNKNOWN),
+            cup_type=c.cup_type,
+            rim_center=Point(x=float(c.rim_center[0]), y=float(c.rim_center[1]),
+                             z=float(c.rim_center[2])),
+            axis=Vector3(x=float(c.axis[0]), y=float(c.axis[1]), z=float(c.axis[2])),
+            rim_radius=float(c.rim_radius),
+            length=float(c.length),
+            footprint_center=Point(x=float(c.footprint_xy[0]), y=float(c.footprint_xy[1]),
+                                   z=float(table_z)),
+            footprint_radius=float(c.footprint_radius),
+            confidence=float(c.confidence)))
+    return out
+
+
 class CupPerception(Node):
     def __init__(self):
         super().__init__('cup_perception')
@@ -117,20 +136,7 @@ class CupPerception(Node):
 
         header = msg.header
         header.frame_id = self.target_frame
-        out = CupArray(header=header, table_z=float(table_z))
-        for c in cups:
-            out.cups.append(Cup(
-                state=STATE_TO_MSG.get(c.state, Cup.UNKNOWN),
-                cup_type=c.cup_type,
-                rim_center=Point(x=float(c.rim_center[0]), y=float(c.rim_center[1]),
-                                 z=float(c.rim_center[2])),
-                axis=Vector3(x=float(c.axis[0]), y=float(c.axis[1]), z=float(c.axis[2])),
-                rim_radius=float(c.rim_radius),
-                length=float(c.length),
-                footprint_center=Point(x=float(c.footprint_xy[0]), y=float(c.footprint_xy[1]),
-                                       z=float(table_z)),
-                footprint_radius=float(c.footprint_radius),
-                confidence=float(c.confidence)))
+        out = cups_to_msg(cups, table_z, header)
         self.cups_pub.publish(out)
         self.publish_markers(out)
         self.publish_image(draw_debug(hm, cups), header)

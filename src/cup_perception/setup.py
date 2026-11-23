@@ -20,6 +20,7 @@ setup(
     entry_points={
         'console_scripts': [
             'perception = cup_perception.perception_node:main',
+            'fake_cups = cup_perception.fake_cups:main',
         ],
     },
 )

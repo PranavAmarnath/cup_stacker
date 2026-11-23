@@ -45,10 +45,14 @@ def make_pose(pos, quat) -> Pose:
 
 
 class Motion:
-    def __init__(self, node, velocity_scale: float = 0.2):
+    def __init__(self, node, velocity_scale: float = 0.2,
+                 controller: str = 'scaled_joint_trajectory_controller',
+                 max_joint_jump: float = 0.35):
         self.node = node
         self.log = node.get_logger()
         self.velocity_scale = velocity_scale
+        self.controller = controller
+        self.max_joint_jump = max_joint_jump     # rad between consecutive Cartesian points
         cb = ReentrantCallbackGroup()
         self.ik_cli = node.create_client(GetPositionIK, '/compute_ik', callback_group=cb)
         self.plan_cli = node.create_client(GetMotionPlan, '/plan_kinematic_path', callback_group=cb)
@@ -58,7 +62,7 @@ class Motion:
                                              '/controller_manager/switch_controller',
                                              callback_group=cb)
         self.exec_ac = ActionClient(node, FollowJointTrajectory,
-                                    '/scaled_joint_trajectory_controller/follow_joint_trajectory',
+                                    f'/{controller}/follow_joint_trajectory',
                                     callback_group=cb)
         self._js = None
         self._js_lock = threading.Lock()
@@ -90,14 +94,16 @@ class Motion:
             self.log.warn('No controller_manager; assuming trajectory controller is active')
             return
         req = SwitchController.Request()
-        req.activate_controllers = ['scaled_joint_trajectory_controller']
+        others = {'scaled_joint_trajectory_controller', 'joint_trajectory_controller'}
+        req.activate_controllers = [self.controller]
         req.deactivate_controllers = ['freedrive_mode_controller', 'forward_position_controller',
-                                      'forward_velocity_controller']
+                                      'forward_velocity_controller',
+                                      *sorted(others - {self.controller})]
         req.strictness = SwitchController.Request.BEST_EFFORT
         req.activate_asap = True
         res = wait_future(self.switch_cli.call_async(req), 5.0)
         if res is None or not res.ok:
-            self.log.warn('Could not switch to scaled_joint_trajectory_controller')
+            self.log.warn(f'Could not switch to {self.controller}')
 
     # ------------------------------------------------------------------ planning
     def ik(self, pos, quat, seed: JointState = None, avoid_collisions=True):
@@ -107,6 +113,9 @@ class Motion:
         r.group_name = GROUP
         r.ik_link_name = IK_LINK
         r.robot_state.joint_state = seed if seed is not None else self.joint_state()
+        # is_diff: apply the seed on top of MoveIt's current state. With is_diff=False MoveIt
+        # drops the attached gripper/camera/cup boxes, so IK would not check them for collisions.
+        r.robot_state.is_diff = True
         r.pose_stamped = PoseStamped()
         r.pose_stamped.header.frame_id = BASE
         r.pose_stamped.pose = make_pose(pos, quat)
@@ -159,7 +168,16 @@ class Motion:
         res = wait_future(self.cart_cli.call_async(req), 10.0)
         if res is None:
             return None, 0.0
-        return self._slow_down(res.solution.joint_trajectory), float(res.fraction)
+        traj = res.solution.joint_trajectory
+        # jump_threshold 0 disables MoveIt's own check, so an IK branch flip between two
+        # waypoints would execute as a fast wrist swing. Reject those paths.
+        if len(traj.points) > 1:
+            q = np.array([pt.positions for pt in traj.points])
+            jump = float(np.max(np.abs(np.diff(q, axis=0))))
+            if jump > self.max_joint_jump:
+                self.log.error(f'Cartesian path has a {jump:.2f} rad joint jump; not using it')
+                return None, 0.0
+        return self._slow_down(traj), float(res.fraction)
 
     # ------------------------------------------------------------------ execution
     def execute(self, traj, timeout=60.0) -> bool:

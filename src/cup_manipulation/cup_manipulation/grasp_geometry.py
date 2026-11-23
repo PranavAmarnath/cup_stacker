@@ -43,7 +43,8 @@ class CupPose:
 
 @dataclass
 class GripperModel:
-    length: float = 0.14            # wrist_3_link origin -> fingertip center. MEASURE IT.
+    length: float = 0.14            # wrist_3_link origin -> fingertip (midway between the
+                                    # two finger ENDS). MEASURE IT.
     jaw_axis_angle_deg: float = 90.0  # closing direction in the wrist_3_link xy plane, from +x.
                                       # 90 means fingers close along wrist_3_link +y. CHECK IT.
     open_width: float = 0.050       # Hand-E stroke
@@ -52,7 +53,7 @@ class GripperModel:
 
 @dataclass
 class Grasp:
-    fingertip: np.ndarray       # where the fingertip center goes (base_link)
+    fingertip: np.ndarray       # where the fingertip (midway between finger ends) goes
     rot: R                      # wrist_3_link orientation in base_link
     approach: np.ndarray        # tool +z in base_link
     jaw: np.ndarray             # closing direction in base_link

@@ -24,6 +24,9 @@ def _nodes(context):
         overrides['table_z'] = float(tz)
     if LaunchConfiguration('dry_run').perform(context).lower() == 'true':
         overrides['dry_run'] = True
+    ctrl = LaunchConfiguration('trajectory_controller').perform(context)
+    if ctrl:
+        overrides['trajectory_controller'] = ctrl
     dump = LaunchConfiguration('dump_dir').perform(context)
     if dump:
         overrides['dump_dir'] = dump
@@ -45,7 +48,11 @@ def generate_launch_description():
     realsense = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(os.path.join(
             get_package_share_directory('realsense2_camera'), 'launch', 'rs_launch.py')),
+        # publish_tf false: camera_tf already parents camera_depth_optical_frame to wrist_3_link.
+        # With the driver's own camera_link chain on, that frame has two parents and whichever
+        # static transform arrives last wins (random "No TF ... -> base_link").
         launch_arguments={'pointcloud.enable': 'true',
+                          'publish_tf': 'false',
                           'rgb_camera.color_profile': '1920x1080x30'}.items(),
         condition=IfCondition(LaunchConfiguration('realsense')),
     )
@@ -67,6 +74,8 @@ def generate_launch_description():
         DeclareLaunchArgument('moveit', default_value='true'),
         DeclareLaunchArgument('rviz', default_value='true'),
         DeclareLaunchArgument('dump_dir', default_value=''),
+        DeclareLaunchArgument('trajectory_controller', default_value='',
+                              description='joint_trajectory_controller for fake hardware'),
         realsense,
         moveit,
         OpaqueFunction(function=_nodes),
