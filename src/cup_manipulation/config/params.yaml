@@ -47,12 +47,13 @@
     gripper_starts_open: true     # /toggle_gripper only toggles; open it before starting
 
     # ---- Grasp and motion -------------------------------------------------------
-    # Grip the wall below the rolled lip (it sticks out rim_lip_width past the wall). The
-    # fingertips need a raised pad at the tip with the finger recessed >= ~5 mm above it,
-    # or the flat finger face hits the lip anyway (see README).
+    # Grip the wall below the rolled lip (it sticks out rim_lip_width past the wall). The stock
+    # Hand-E fingers jog inward partway down: the straight lower section grips the wall and
+    # the upper section is recessed. That works if the jog is >= ~5 mm (lip + taper + margin).
     rim_lip_width: 0.0035         # measured: lip sticks out 3.5 mm
     rim_lip_height: 0.0038        # measured: lip is 3.8 mm tall
-    finger_pad_height: 0.015      # MEASURE: height of the fingertip pad that touches the wall
+    finger_pad_height: 0.015      # MEASURE: length of the straight lower finger section (tip to
+                                  # where the jog starts); it all has to sit below the lip
     lip_clearance: 0.002          # gap between the lip and the top of the pad
     grasp_depth: 0.0              # finger ends below the rim top; 0 = lip + clearance + pad
     pregrasp_standoff: 0.08       # straight-line approach length
