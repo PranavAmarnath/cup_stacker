@@ -63,6 +63,10 @@ class PickPlacePlan:
         self.above_stack_js = None
         self.above_stack_pose = None
         self.release_pose = None
+        self.righting = False         # toppled_mode right_in_place: set down upright, no stack
+        self.setdown_pose = None
+        self.setdown_rim_xy = None
+        self.backoff_pose = None
         self.fingertips = []          # for RViz
 
 
@@ -118,6 +122,14 @@ class StackTask(Node):
         self.carry_height = float(dp('carry_height', 0.30).value)
         self.release_clearance = float(dp('release_clearance', 0.01).value)
         self.min_conf = float(dp('min_confidence', 0.3).value)
+        # Toppled cups: right_in_place = turn mouth-up and set down where they are, then stack
+        # them later as ordinary upright cups; right_and_stack = carry straight to the stack.
+        self.toppled_mode = str(dp('toppled_mode', 'right_in_place').value)
+        if self.toppled_mode not in ('right_in_place', 'right_and_stack'):
+            raise ValueError('toppled_mode must be right_in_place or right_and_stack')
+        self.ws = (float(dp('workspace_x_min', -0.30).value), float(dp('workspace_x_max', 0.30).value),
+                   float(dp('workspace_y_min', 0.35).value), float(dp('workspace_y_max', 0.85).value))
+        self.righted_xy = []
         self.settle = float(dp('settle_time', 1.0).value)
         self.scan_joints = list(dp('scan_joints', [0.0]).value)
         self.camera_box = (list(dp('camera_box_size', [0.10, 0.08, 0.06]).value),
@@ -190,9 +202,9 @@ class StackTask(Node):
         if not self.dry_run:
             self.gripper.open()
 
-        picked, table_set = 0, False
+        picked, righted, table_set = 0, 0, False
         while rclpy.ok():
-            if picked > 0 and not self.dry_run:
+            if (picked > 0 or righted > 0) and not self.dry_run:
                 m.move_joints(scan)
             arr = self.fresh_cups()
             if arr is None:
@@ -208,7 +220,8 @@ class StackTask(Node):
             cups = [c for c in arr.cups if c.confidence >= self.min_conf
                     and np.linalg.norm(np3(c.footprint_center)[:2] - self.stack_xy) > 0.12
                     and not self._failed_twice(c, n_seen)]
-            targets = [c for c in cups if STATE_NAMES[c.state] in self.allowed]
+            targets = [c for c in cups if STATE_NAMES[c.state] in self.allowed
+                       or (c.state == Cup.UPRIGHT and self._was_righted(c))]
             self.get_logger().info(
                 f'Saw {len(arr.cups)} cups ({", ".join(STATE_NAMES[c.state] for c in arr.cups)}); '
                 f'{len(targets)} to pick. Table z {arr.table_z:.3f}')
@@ -231,6 +244,13 @@ class StackTask(Node):
                 continue
             self.publish_plan([plan])
             if self.execute(plan, target):
+                if plan.righting:
+                    righted += 1
+                    self.righted_xy.append(plan.setdown_rim_xy)
+                    self.get_logger().info(
+                        f'Righted a toppled cup at {np.round(plan.setdown_rim_xy, 3)}; '
+                        'it will be stacked as an upright cup.')
+                    continue
                 self.stack_count += 1
                 picked += 1
                 self.get_logger().info(f'Stacked cup {picked}. Stack now {self.stack_count}.')
@@ -241,7 +261,8 @@ class StackTask(Node):
                 break
         if not self.dry_run:
             m.move_joints(scan)
-        self.get_logger().info(f'Finished: {picked} cup(s) stacked.')
+        self.get_logger().info(f'Finished: {picked} cup(s) stacked'
+                               + (f', {righted} righted in place.' if righted else '.'))
 
     def _scan_pose(self) -> JointState:
         js = JointState()
@@ -318,6 +339,17 @@ class StackTask(Node):
                 if p.reorient_js is None:
                     fail('mouth-up IK')
                     continue
+                if self.toppled_mode == 'right_in_place':
+                    why = self._plan_setdown(p, g, rot_hold, lift_f, p.reorient_js, held)
+                    if why:
+                        fail(why)
+                        continue
+                    p.fingertips = [g.pregrasp, g.fingertip, lift_f] + p.fingertips
+                    self.get_logger().info(
+                        f'Planned righting toppled cup at {np.round(cup.rim_center, 3)}, '
+                        f'pinch {np.round(g.fingertip, 3)}, set down upright at '
+                        f'{np.round(p.setdown_rim_xy, 3)}')
+                    return p
             place_seed = p.reorient_js if p.reorient_js is not None else lift_js
             if not self._plan_place(p, g, rot_hold, stack_top, seed=place_seed, attached=held):
                 fail('stack IK')
@@ -331,6 +363,35 @@ class StackTask(Node):
                                f'{np.round(cup.rim_center, 3)} ({len(cands)} candidates; '
                                f'failed at: {fails})')
         return None
+
+    def _plan_setdown(self, p: PickPlacePlan, g: gg.Grasp, rot_hold: R, lift_f, seed, attached):
+        """right_in_place: put the mouth-up cup down on the table straight below where it hangs.
+        Returns '' if planned, else the reason (for the failure log)."""
+        rim = lift_f + rot_hold.apply(g.cup_offset_tool)
+        x, y = rim[:2]
+        r = self.cup_rim_r
+        x0, x1, y0, y1 = self.ws
+        if not (x0 + r <= x <= x1 - r and y0 + r <= y <= y1 - r):
+            return 'set-down outside camera workspace'
+        if np.linalg.norm(rim[:2] - self.stack_xy) < 0.12 + r:
+            return 'set-down too close to the stack'
+        f_down = gg.place_fingertip(g, rot_hold, [x, y, self.table_z + self.cup_height
+                                                  + self.release_clearance])
+        pose = g.wrist_pose(self.gripper_model, fingertip=f_down, rot=rot_hold)
+        if self.motion.ik(*pose, seed=seed, attached=attached) is None:   # neighbors, table
+            return 'set-down IK'
+        a = rot_hold.apply([0, 0, 1])                                     # tool axis (down)
+        p.righting = True
+        p.setdown_pose = pose
+        p.setdown_rim_xy = rim[:2].copy()
+        p.backoff_pose = g.wrist_pose(self.gripper_model, fingertip=f_down - 0.08 * a,
+                                      rot=rot_hold)
+        p.fingertips = [f_down]
+        return ''
+
+    def _was_righted(self, c: Cup) -> bool:
+        xy = np3(c.footprint_center)[:2]
+        return any(np.linalg.norm(xy - r) < 0.04 for r in self.righted_xy)
 
     def _plan_place(self, p: PickPlacePlan, g: gg.Grasp, rot_hold: R, stack_top, seed,
                     attached=()):
@@ -389,12 +450,22 @@ class StackTask(Node):
         if target.state == Cup.TOPPLED:
             steps.append(('rotate mouth-up', lambda: m.move_linear([p.reorient_pose], 0.9)
                           or m.move_joints(p.reorient_js)))
+        if p.righting:
+            steps += [
+                ('set down upright', lambda: m.move_linear([p.setdown_pose])),
+                ('release', release_and_detach),
+                ('back off', lambda: m.move_linear([p.backoff_pose], 0.5)),
+            ]
+            return self._run_steps(steps, g, target, release_and_detach)
         steps += [
             ('to stack', lambda: m.move_joints(p.above_stack_js)),
             ('lower', lower),
             ('release', grip.open),
             ('retreat', lambda: m.move_linear([p.above_stack_pose], 0.9)),
         ]
+        return self._run_steps(steps, g, target, release_and_detach)
+
+    def _run_steps(self, steps, g, target, release_and_detach) -> bool:
         holding = False
         for name, fn in steps:
             self.get_logger().info(f'-> {name}')
@@ -522,8 +593,9 @@ class StackTask(Node):
             jaw.scale = Vector3(x=0.003, y=0.008, z=0.01)
             jaw.color.r, jaw.color.a = 1.0, 1.0
             ma.markers.append(jaw)
-            for pose in (p.grasp_pose, p.release_pose):
-                pa.poses.append(make_pose(*pose))
+            for pose in (p.grasp_pose, p.release_pose or p.setdown_pose):
+                if pose is not None:
+                    pa.poses.append(make_pose(*pose))
             i += 1
         self.plan_pub.publish(ma)
         self.wrist_pub.publish(pa)
