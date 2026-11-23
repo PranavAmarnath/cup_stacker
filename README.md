@@ -36,17 +36,17 @@ The trapezoid idea works, but the 2D outline alone is weak: a slightly elongated
 
 **Task loop** (`stack_task.py`): scan pose → detect → farthest allowed cup → IK-check the whole pick and place *before moving* → execute (straight-line approach/lift/lower, joint-space carry) → back to scan pose → detect again. Re-detecting after every cup makes it closed-loop: knocked or missed cups get picked up on the next pass; a cup that fails twice is skipped. Other cups, the stack and the held cup are added to the MoveIt planning scene.
 
-## Phases (`phase:=N`)
+## Phases (`phase:=<name>`)
 
-| Phase | Does | Moves the arm |
-|---|---|---|
-| 1 | one upright cup → stack | yes |
-| 2 | all upright cups → stack, farthest first | yes |
-| 3 | detection + full grasp planning, shown in RViz (`/cup_markers`, `/grasp_plan`) | **no** |
-| 4 | one toppled cup: side pinch, rotate mouth-up → stack | yes |
-| 5 | everything (upright + toppled) → stack | yes |
+| # | Name | Does | Moves the arm |
+|---|---|---|---|
+| 1 | `one_upright` | one upright cup → stack | yes |
+| 2 | `all_upright` | all upright cups → stack, farthest first | yes |
+| 3 | `plan_only` | detection + full grasp planning, shown in RViz (`/cup_markers`, `/grasp_plan`) | **no** |
+| 4 | `one_toppled` | one toppled cup: side pinch, rotate mouth-up → stack | yes |
+| 5 | `all_cups` | everything (upright + toppled) → stack | yes |
 
-`dry_run:=true` turns any phase into a planning-only run. Use it before every first real run.
+The numbers still work (`phase:=1`). `plan_only` is the launch default, so nothing moves unless you name a phase. `dry_run:=true` turns any phase into a planning-only run. Use it before every first real run.
 
 ## Build
 
@@ -71,14 +71,14 @@ Then, one per terminal:
 ```bash
 ros2 run ur7e_utils enable_comms
 ros2 run ur7e_utils tuck
-ros2 launch cup_manipulation bringup.launch.py phase:=3
+ros2 launch cup_manipulation bringup.launch.py phase:=plan_only
 ```
-The launch file starts the RealSense, perception, MoveIt + RViz and the task, like Lab 5's bringup. `phase:=3` plans without moving; change the number for the other phases. Override this arm's TABLE_Z with `table_z:=-0.158` if it differs from `params.yaml`.
+The launch file starts the RealSense, perception, MoveIt + RViz and the task, like Lab 5's bringup. `plan_only` plans without moving; use another phase name to run it. Override this arm's TABLE_Z with `table_z:=-0.158` if it differs from `params.yaml`.
 
 `task:=false` starts everything except the task (for tuning perception). Then run phases without restarting the camera and MoveIt:
 ```bash
 P=$(ros2 pkg prefix cup_manipulation)/share/cup_manipulation/config/params.yaml
-ros2 run cup_manipulation stack_task --ros-args --params-file $P -p phase:=1
+ros2 run cup_manipulation stack_task --ros-args --params-file $P -p phase:=one_upright
 ```
 
 In RViz set the fixed frame to `base_link` and add `/cup_markers`, `/grasp_plan`, `/grasp_wrist_poses` and the image `/cup_debug_image`.

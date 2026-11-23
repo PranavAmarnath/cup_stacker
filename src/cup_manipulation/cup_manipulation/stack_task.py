@@ -3,16 +3,15 @@
 Loop:  look (scan pose) -> pick the farthest allowed cup -> carry -> nest on the stack -> look
 Re-detecting after every cup makes it closed-loop: knocked or missed cups get picked up again.
 
-Phases (the `phase` parameter, matching the project plan):
-  1  one upright cup -> stack
-  2  all upright cups -> stack
-  3  detection + grasp planning only, nothing moves (check toppled detection in RViz)
-  4  one toppled cup: side pinch through the opening, rotate mouth-up, -> stack
-  5  everything: upright and toppled cups -> stack
-  0  use allowed_states / max_cups / dry_run as given
+Phases (the `phase` parameter, by name or number, matching the project plan):
+  1  one_upright   one upright cup -> stack
+  2  all_upright   all upright cups -> stack
+  3  plan_only     detection + grasp planning only, nothing moves (check in RViz)
+  4  one_toppled   one toppled cup: side pinch through the opening, rotate mouth-up, -> stack
+  5  all_cups      everything: upright and toppled cups -> stack
+  custom         use allowed_states / max_cups / dry_run as given
 
-Start-up: freedrive the arm so the camera sees the whole workspace (like Lab 5). That pose
-is recorded as the scan pose and printed so you can paste it into scan_joints.
+The scan pose is scan_joints (the lab tuck pose by default), or the current pose if unset.
 """
 import threading
 import time
@@ -20,6 +19,7 @@ import time
 import numpy as np
 import rclpy
 from geometry_msgs.msg import Point, PoseArray, Vector3
+from rcl_interfaces.msg import ParameterDescriptor
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
@@ -36,13 +36,15 @@ from cup_manipulation.scene import Scene
 ARM_JOINTS = ['shoulder_pan_joint', 'shoulder_lift_joint', 'elbow_joint',
               'wrist_1_joint', 'wrist_2_joint', 'wrist_3_joint']
 STATE_NAMES = {Cup.UPRIGHT: 'upright', Cup.TOPPLED: 'toppled', Cup.UNKNOWN: 'unknown'}
+# name: (allowed states, max cups (0 = all), dry run)
 PHASES = {
-    1: (['upright'], 1, False),
-    2: (['upright'], 0, False),
-    3: (['upright', 'toppled'], 0, True),
-    4: (['toppled'], 1, False),
-    5: (['upright', 'toppled'], 0, False),
+    'one_upright': (['upright'], 1, False),
+    'all_upright': (['upright'], 0, False),
+    'plan_only': (['upright', 'toppled'], 0, True),
+    'one_toppled': (['toppled'], 1, False),
+    'all_cups': (['upright', 'toppled'], 0, False),
 }
+PHASE_NUMBERS = {str(i + 1): name for i, name in enumerate(PHASES)}
 
 
 class PickPlacePlan:
@@ -66,7 +68,11 @@ class StackTask(Node):
     def __init__(self):
         super().__init__('stack_task')
         dp = self.declare_parameter
-        phase = int(dp('phase', 1).value)
+        phase = str(dp('phase', 'plan_only',
+                       ParameterDescriptor(dynamic_typing=True)).value)
+        phase = PHASE_NUMBERS.get(phase, phase)          # accept 1-5 too
+        if phase not in PHASES and phase != 'custom':
+            raise ValueError(f'Unknown phase "{phase}". Use one of {list(PHASES)} or custom.')
         allowed = list(dp('allowed_states', ['upright']).value)
         max_cups = int(dp('max_cups', 1).value)
         dry_run = bool(dp('dry_run', False).value)

@@ -1,8 +1,8 @@
 """Camera, perception, MoveIt + RViz and the stacking task (like Lab 5's bringup).
 
 After `ros2 run ur7e_utils enable_comms` and `ros2 run ur7e_utils tuck`:
-    ros2 launch cup_manipulation bringup.launch.py phase:=1
-    ros2 launch cup_manipulation bringup.launch.py phase:=3 table_z:=-0.158
+    ros2 launch cup_manipulation bringup.launch.py phase:=one_upright
+    ros2 launch cup_manipulation bringup.launch.py phase:=plan_only table_z:=-0.158
     ros2 launch cup_manipulation bringup.launch.py task:=false      # perception + MoveIt only
 """
 import os
@@ -18,7 +18,7 @@ from launch_ros.actions import Node
 
 def _nodes(context):
     params = os.path.join(get_package_share_directory('cup_manipulation'), 'config', 'params.yaml')
-    overrides = {'phase': int(LaunchConfiguration('phase').perform(context))}
+    overrides = {'phase': LaunchConfiguration('phase').perform(context)}
     tz = LaunchConfiguration('table_z').perform(context)
     if tz:
         overrides['table_z'] = float(tz)
@@ -57,7 +57,9 @@ def generate_launch_description():
         condition=IfCondition(LaunchConfiguration('moveit')),
     )
     return LaunchDescription([
-        DeclareLaunchArgument('phase', default_value='1', description='1-5, see README'),
+        DeclareLaunchArgument('phase', default_value='plan_only',
+                              description='one_upright | all_upright | plan_only | '
+                                          'one_toppled | all_cups (or 1-5)'),
         DeclareLaunchArgument('table_z', default_value='', description='TABLE_Z override'),
         DeclareLaunchArgument('dry_run', default_value='false'),
         DeclareLaunchArgument('task', default_value='true', description='start stack_task'),
