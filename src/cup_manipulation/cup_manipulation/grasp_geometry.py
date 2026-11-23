@@ -91,11 +91,25 @@ def up_radial(axis):
     return unit(v)
 
 
+def lip_clear_depth(lip_height: float, clearance: float, pad_height: float) -> float:
+    """Finger-end depth below the rim top that keeps the whole pad below the lip."""
+    return lip_height + clearance + pad_height
+
+
+def wall_inset(rim_radius, base_radius, height, lip_width, lip_height, z) -> float:
+    """How far inside the rim (lip) radius the outer wall surface is, z below the rim top.
+    The lip sticks out lip_width past the wall; below it the wall tapers to the base."""
+    r_top = rim_radius - lip_width                       # wall just under the lip
+    r = r_top - (r_top - base_radius) * (z - lip_height) / (height - lip_height)
+    return rim_radius - r
+
+
 def make_grasp(cup: CupPose, n, gripper: GripperModel, depth: float, standoff: float,
-               flip: bool = False) -> Grasp:
+               flip: bool = False, pinch_inset: float = 0.0) -> Grasp:
+    """pinch_inset: aim this far inside the rim radius (at the wall, not the lip)."""
     u = unit(cup.axis)
     n = unit(n - np.dot(n, u) * u)
-    P = cup.rim_center + cup.rim_radius * n
+    P = cup.rim_center + (cup.rim_radius - pinch_inset) * n
     f = P - depth * u
     a = -u
     jaw = -n if flip else n                # fingers are symmetric; flipping rolls the wrist 180°
@@ -106,7 +120,7 @@ def make_grasp(cup: CupPose, n, gripper: GripperModel, depth: float, standoff: f
 
 def grasp_candidates(cup: CupPose, gripper: GripperModel, depth: float = 0.012,
                      standoff: float = 0.08, obstacles=(), robot_xy=(0.0, 0.0),
-                     n_angles: int = 16):
+                     n_angles: int = 16, pinch_inset: float = 0.0):
     """Ranked grasp candidates.
 
     obstacles: list of (xy center, radius) footprints of the *other* cups.
@@ -117,7 +131,8 @@ def grasp_candidates(cup: CupPose, gripper: GripperModel, depth: float = 0.012,
     if cup.state == 'upright':
         for phi in np.linspace(0, 2 * np.pi, n_angles, endpoint=False):
             n = np.array([np.cos(phi), np.sin(phi), 0.0])
-            outer = cup.rim_center[:2] + (cup.rim_radius + gripper.open_width / 2) * n[:2]
+            outer = cup.rim_center[:2] + (cup.rim_radius - pinch_inset
+                                          + gripper.open_width / 2) * n[:2]
             clear = min([np.linalg.norm(outer - np.asarray(c)) - r for c, r in obstacles],
                         default=0.10)
             reach = np.linalg.norm(outer - np.asarray(robot_xy))
@@ -125,7 +140,7 @@ def grasp_candidates(cup: CupPose, gripper: GripperModel, depth: float = 0.012,
             if clear < 0.01:                   # outer finger would hit a neighbor
                 score -= 1.0
             for flip in (False, True):
-                g = make_grasp(cup, n, gripper, depth, standoff, flip)
+                g = make_grasp(cup, n, gripper, depth, standoff, flip, pinch_inset)
                 g.score = score
                 out.append(g)
     elif cup.state == 'toppled':
@@ -136,7 +151,7 @@ def grasp_candidates(cup: CupPose, gripper: GripperModel, depth: float = 0.012,
         # rim. Try top/left/right with both wrist rolls and keep the mount-up ones.
         n_top = up_radial(cup.axis)
         n_side = unit(np.cross(unit(cup.axis), n_top))     # horizontal, across the opening
-        cands = [make_grasp(cup, n, gripper, depth, standoff, flip)
+        cands = [make_grasp(cup, n, gripper, depth, standoff, flip, pinch_inset)
                  for n in (n_top, n_side, -n_side) for flip in (False, True)]
         for g in cands:
             g.score = mount_up(g.rot, gripper)

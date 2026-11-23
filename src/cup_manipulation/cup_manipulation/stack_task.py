@@ -99,7 +99,21 @@ class StackTask(Node):
             open_width=float(dp('gripper_stroke', 0.050).value),
             mount_dir=(cam[0], cam[1], 0.0))   # camera mount offset in wrist_3_link (Lab 5 TF)
         self.gripper_width = float(dp('gripper_width', 0.075).value)
-        self.depth = float(dp('grasp_depth', 0.012).value)
+        # Grip the wall below the rolled lip, not the lip: the finger pads end lip_clearance
+        # below the lip, and the pinch is aimed at the wall radius at mid-pad.
+        lip_w = float(dp('rim_lip_width', 0.0035).value)
+        lip_h = float(dp('rim_lip_height', 0.0038).value)
+        pad_h = float(dp('finger_pad_height', 0.015).value)
+        lip_clear = float(dp('lip_clearance', 0.002).value)
+        self.depth = float(dp('grasp_depth', 0.0).value) or gg.lip_clear_depth(
+            lip_h, lip_clear, pad_h)
+        cup_base_r = float(dp('cup_base_radius', [0.03165]).value[0])
+        self.pinch_inset = gg.wall_inset(self.cup_rim_r, cup_base_r, self.cup_height, lip_w,
+                                         lip_h, self.depth - pad_h / 2)
+        self.get_logger().info(
+            f'Grasp: finger ends {self.depth * 1000:.1f} mm below the rim, pad top '
+            f'{(self.depth - pad_h - lip_h) * 1000:.1f} mm below the lip, aimed '
+            f'{self.pinch_inset * 1000:.1f} mm inside the rim radius (at the wall)')
         self.standoff = float(dp('pregrasp_standoff', 0.08).value)
         self.carry_height = float(dp('carry_height', 0.30).value)
         self.release_clearance = float(dp('release_clearance', 0.01).value)
@@ -264,7 +278,8 @@ class StackTask(Node):
         g_model = self.gripper_model
         seed = self.motion.joint_state()
 
-        cands = gg.grasp_candidates(cup, g_model, self.depth, self.standoff, obstacles)
+        cands = gg.grasp_candidates(cup, g_model, self.depth, self.standoff, obstacles,
+                                    pinch_inset=self.pinch_inset)
         if cup.state == 'toppled' and cands and cands[0].score < 0.5:
             self.get_logger().warn(
                 'Camera mount cannot point up for this sideways grasp. Check jaw_axis_angle_deg '

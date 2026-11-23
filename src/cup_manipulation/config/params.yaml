@@ -47,7 +47,14 @@
     gripper_starts_open: true     # /toggle_gripper only toggles; open it before starting
 
     # ---- Grasp and motion -------------------------------------------------------
-    grasp_depth: 0.012            # how far the finger ends go below the rim
+    # Grip the wall below the rolled lip (it sticks out rim_lip_width past the wall). The
+    # fingertips need a raised pad at the tip with the finger recessed >= ~5 mm above it,
+    # or the flat finger face hits the lip anyway (see README).
+    rim_lip_width: 0.0035         # measured: lip sticks out 3.5 mm
+    rim_lip_height: 0.0038        # measured: lip is 3.8 mm tall
+    finger_pad_height: 0.015      # MEASURE: height of the fingertip pad that touches the wall
+    lip_clearance: 0.002          # gap between the lip and the top of the pad
+    grasp_depth: 0.0              # finger ends below the rim top; 0 = lip + clearance + pad
     pregrasp_standoff: 0.08       # straight-line approach length
     carry_height: 0.30            # fingertip height above the table while carrying
     release_clearance: 0.01

@@ -28,7 +28,7 @@ tools/                offline scripts (synthetic scenes, clouds saved in the lab
 
 The trapezoid idea works, but the 2D outline alone is weak: a slightly elongated round blob looks like a short trapezoid. Using the height map as well (width *and* height slope for which end is open, plus a length check against the cup size) makes it much more robust.
 
-**Grasp** (`cup_manipulation/grasp_geometry.py`): one model for both cases. Pinch the rim wall, one finger inside and one outside, `grasp_depth` below the rim, with the tool pointing *into* the cup:
+**Grasp** (`cup_manipulation/grasp_geometry.py`): one model for both cases. Pinch the cup wall just *below* the rolled lip (not the lip, which sticks out 3.5 mm), one finger inside and one outside, with the tool pointing *into* the cup. The finger ends go `rim_lip_height + lip_clearance + finger_pad_height` below the rim top (20.8 mm with a 15 mm pad), so the pad's top edge sits 2 mm under the lip, and the pinch is aimed at the wall's radius at mid-pad (≈44 mm, vs 48.75 mm at the lip). This needs fingertips with a raised pad at the tip and the finger recessed ≥ ~5 mm above it; a flat finger face would hit the lip anyway. Bonus: the lip overhangs the pad, so a slipping cup catches on it.
 - Upright: tool points down (Lab 5 orientation); the rim point is chosen away from neighboring cups and toward the robot.
 - Toppled: tool comes in sideways through the opening and pinches the left or right rim (whichever rim point keeps the camera mount facing up; left/right for the lab gripper). After lifting, rotating the tool to point down leaves the cup hanging mouth-up, i.e. the same grasp as an upright cup, so stacking code is shared.
 
@@ -105,9 +105,10 @@ All go in `src/cup_manipulation/config/params.yaml`.
 4. **Cup dimensions and nest_pitch.** Done (calipers): rim 97.5 mm across the lip, base 63.3 mm, height 120 mm, nest pitch 6.5 mm, lip 3.5 × 3.8 mm. Re-measure if you change cups.
 5. **Stack location.** Put the first cup outside the workspace box, read its xy from `/cups` (or the markers), set `stack_x/stack_y`. Make sure it's reachable.
 6. **Record clouds for home.** `ros2 launch cup_manipulation bringup.launch.py task:=false dump_dir:=$HOME/cup_clouds`, then arrange cups in many layouts (upright, toppled in all directions, close together but not touching). Copy the `.npy` files out and tune perception at home with `tools/run_on_npy.py`.
-7. **Gripper stroke.** Measure the fully open finger gap and set `gripper_stroke` (the robot usage guide says 31 mm, the Hand-E spec says 50 mm).
-8. **Camera TF.** `ros2 run tf2_ros tf2_echo base_link camera_depth_optical_frame` must print a transform. bringup starts the RealSense with `publish_tf:=false` so `camera_tf` is the frame's only parent.
-9. **Gripper state.** `/toggle_gripper` only toggles. Open the gripper before starting (or set `gripper_starts_open: false`).
+7. **Fingertip pad.** Measure (or design, if printing fingertips) the height of the pad that touches the wall and set `finger_pad_height`; check the finger is recessed ≥ ~5 mm above the pad so it clears the lip. The log line `Grasp: finger ends … below the rim` shows the result.
+8. **Gripper stroke.** Measure the fully open finger gap and set `gripper_stroke` (the robot usage guide says 31 mm, the Hand-E spec says 50 mm).
+9. **Camera TF.** `ros2 run tf2_ros tf2_echo base_link camera_depth_optical_frame` must print a transform. bringup starts the RealSense with `publish_tf:=false` so `camera_tf` is the frame's only parent.
+10. **Gripper state.** `/toggle_gripper` only toggles. Open the gripper before starting (or set `gripper_starts_open: false`).
 
 ## Test without the robot (fake hardware)
 

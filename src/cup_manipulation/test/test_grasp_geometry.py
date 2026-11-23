@@ -124,3 +124,28 @@ def test_side_pinch_places_cup_center_on_stack():
                 assert np.allclose(gg.held_cup_axis(g, rot), [0, 0, 1], atol=1e-9)
                 off = np.linalg.norm(f[:2] - target[:2])
                 assert abs(off - 0.0475) < 0.002                        # fingers on the rim wall
+
+
+def test_grip_wall_below_lip():
+    # Measured Solo cup: lip 3.5 mm out x 3.8 mm tall. Pad 15 mm, 2 mm gap under the lip.
+    rim_r, base_r, h, lip_w, lip_h, pad, gap = 0.04875, 0.03165, 0.120, 0.0035, 0.0038, 0.015, 0.002
+    depth = gg.lip_clear_depth(lip_h, gap, pad)
+    assert np.isclose(depth - pad, lip_h + gap)                  # pad top sits under the lip
+    inset = gg.wall_inset(rim_r, base_r, h, lip_w, lip_h, depth - pad / 2)
+    assert lip_w < inset < lip_w + 0.003                          # wall: inside the lip + taper
+    g_model = gg.GripperModel(length=0.14, jaw_axis_angle_deg=0.0, mount_dir=(-0.025, 0.13, 0))
+    up = gg.CupPose(np.array([0.0, 0.6, -0.04]), np.array([0, 0, 1.0]), rim_r, h, 'upright')
+    beta = np.arctan2(rim_r - base_r, h)
+    lying = gg.CupPose(np.array([0.1, 0.6, -0.16 + rim_r * np.cos(beta)]),
+                       np.array([np.cos(beta), 0, np.sin(beta)]), rim_r, h, 'toppled')
+    for cup in (up, lying):
+        for g in gg.grasp_candidates(cup, g_model, depth, 0.08, pinch_inset=inset):
+            u = unit = cup.axis / np.linalg.norm(cup.axis)
+            v = g.fingertip - cup.rim_center
+            radial = np.linalg.norm(v - (v @ unit) * unit)
+            assert np.isclose(radial, rim_r - inset)              # fingertips on the wall
+            assert np.isclose(-(v @ u), depth)                    # finger ends `depth` down
+            rot = gg.rotate_approach_down(g.rot)
+            target = np.array([0.45, 0.5, 0.0])
+            rim = gg.place_fingertip(g, rot, target) + rot.apply(g.cup_offset_tool)
+            assert np.allclose(rim, target)                       # still centered on the stack
