@@ -33,6 +33,8 @@
     # ---- Gripper (MEASURE) --------------------------------------------------------
     gripper_length: 0.09          # wrist_3_link -> fingertips. Lab 5 value (lowered from 0.14 so the
                                   # fingers reach far enough down). Smaller = fingers go lower.
+    perception_z_offset: 0.0      # added to every perceived height. See README checklist item 2:
+                                  # if the real gripper is 0.14, use gripper_length 0.14 and this -0.05.
     gripper_width: 0.075          # body width for the collision box
     jaw_axis_angle_deg: 90.0      # direction the fingers close in the wrist_3_link xy plane, from +x
     gripper_starts_open: true     # /toggle_gripper only toggles; open it before starting

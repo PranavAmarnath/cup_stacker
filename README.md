@@ -90,7 +90,11 @@ In RViz set the fixed frame to `base_link` and add `/cup_markers`, `/grasp_plan`
 All go in `src/cup_manipulation/config/params.yaml`.
 
 1. **TABLE_Z.** Run `task:=false`; perception logs the measured table height. Write it down per arm.
-2. **gripper_length.** Starts at 0.09, the value you tuned in Lab 5 so the fingers reached far enough down (the starter had 0.14). Smaller = fingers go lower. Check on the first upright pick: the fingertips should end up about `grasp_depth` below the rim.
+2. **gripper_length vs. camera height.** In Lab 5 the fingers stopped ~5 cm above the cube and lowering GRIPPER_LENGTH from 0.14 to 0.09 fixed it. Pointing down, a short gripper and a camera that reads 5 cm too high look the same, so that worked. For toppled cups the tool is horizontal, so `gripper_length` acts sideways and the two must be separated. Test (from the Lab 5 chat):
+   - Measure the real flange-to-fingertip length $L$ with a ruler.
+   - Freedrive until the fingertips just touch the table, then `ros2 run tf2_ros tf2_echo base_link wrist_3_link`. Real table height $= z_\text{wrist} - L$.
+   - If that matches the TABLE_Z perception logs (≈ −0.16): set `gripper_length` to $L$, `perception_z_offset` 0.
+   - If perception reads higher by some amount $\Delta$: set `gripper_length` to $L$ and `perception_z_offset` to $-\Delta$.
 3. **jaw_axis_angle_deg.** Which `wrist_3_link` axis the fingers close along (90 = +y). Run phase 3 and check the red jaw arrow in RViz is radial on the rim; if it's tangential, use 0.
 4. **Cup dimensions and nest_pitch.** Measure rim/base diameter, height, and rim-to-rim height of two nested cups.
 5. **Stack location.** Put the first cup outside the workspace box, read its xy from `/cups` (or the markers), set `stack_x/stack_y`. Make sure it's reachable.

@@ -76,6 +76,8 @@ class StackTask(Node):
         self.phase, self.allowed, self.max_cups, self.dry_run = phase, allowed, max_cups, dry_run
 
         self.table_z = float(dp('table_z', -0.16).value)
+        # Added to every height perception reports (camera TF height error), see README.
+        self.z_offset = float(dp('perception_z_offset', 0.0).value)
         self.cup_height = float(dp('cup_height', [0.120]).value[0])
         self.cup_rim_r = float(dp('cup_rim_radius', [0.0475]).value[0])
         self.pitch = float(dp('nest_pitch', 0.013).value)
@@ -160,7 +162,7 @@ class StackTask(Node):
                 self.get_logger().error('No fresh /cups. Is cup_perception running?')
                 return
             if not table_set:
-                self.table_z = arr.table_z
+                self.table_z = arr.table_z + self.z_offset
                 self.scene.setup_static(self.table_z, self.gripper_model.length,
                                         self.gripper_width, self.camera_box)
                 table_set = True
@@ -219,8 +221,8 @@ class StackTask(Node):
 
     # ------------------------------------------------------------------ planning
     def _cup_pose(self, c: Cup) -> gg.CupPose:
-        return gg.CupPose(np3(c.rim_center), np3(c.axis), c.rim_radius, c.length,
-                          STATE_NAMES[c.state])
+        rim = np3(c.rim_center) + np.array([0.0, 0.0, self.z_offset])
+        return gg.CupPose(rim, np3(c.axis), c.rim_radius, c.length, STATE_NAMES[c.state])
 
     def _obstacle(self, c: Cup):
         h = 2 * c.rim_radius if c.state == Cup.TOPPLED else max(c.length, 0.03)
