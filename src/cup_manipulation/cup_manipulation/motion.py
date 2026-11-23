@@ -212,8 +212,8 @@ class Motion:
 class Gripper:
     """Lab 5 /toggle_gripper wrapper that remembers whether the gripper is open.
 
-    The service only toggles, so the starting state must be right: open the gripper on the
-    pendant before starting, or set gripper_starts_open:=false.
+    The service only toggles, so the starting state must be right: make sure the gripper is
+    open before starting (call /toggle_gripper once if not), or set gripper_starts_open:=false.
     """
 
     def __init__(self, node, service='/toggle_gripper', starts_open=True, settle=1.0):

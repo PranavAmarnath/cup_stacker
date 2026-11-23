@@ -50,26 +50,30 @@ The trapezoid idea works, but the 2D outline alone is weak: a slightly elongated
 
 ## Build
 
-Same container/workflow as the labs (ROS 2 Humble):
 ```bash
-cd ~/ros_workspaces            # or wherever you keep the labs
-git clone <this repo> cup_stacker && cd cup_stacker
-colcon build --symlink-install && source install/setup.bash
+git clone https://github.com/PranavAmarnath/cup_stacker.git && cd cup_stacker
+colcon build
+source install/setup.bash
 ```
+Rerun `colcon build` after editing any file, including `params.yaml`.
 
 ## Run in Cory 105
 
-One terminal each, `source install/setup.bash` in each (driver steps are the same as Lab 3/5):
+One terminal each, `source install/setup.bash` in each:
 ```bash
-# 1. UR driver, then press play on the External Control program on the pendant
-ros2 launch ur_robot_driver ur_control.launch.py ur_type:=ur7e robot_ip:=<arm ip>
-# 2. lab comms (needed for joint states / gripper)
 ros2 run ur7e_utils enable_comms
-# 3. Tuck the arm (camera looks straight down; also the default scan pose), then:
 ros2 run ur7e_utils tuck
-ros2 launch cup_manipulation bringup.launch.py phase:=3 table_z:=<this arm's TABLE_Z>
+ros2 launch cup_manipulation bringup.launch.py phase:=3
 ```
-`task:=false` runs only RealSense + perception + MoveIt (for tuning). In RViz set the fixed frame to `base_link` and add `/cup_markers`, `/grasp_plan`, `/grasp_wrist_poses` and the image `/cup_debug_image`.
+The launch file starts the RealSense, perception, MoveIt + RViz and the task, like Lab 5's bringup. `phase:=3` plans without moving; change the number for the other phases. Override this arm's TABLE_Z with `table_z:=-0.158` if it differs from `params.yaml`.
+
+`task:=false` starts everything except the task (for tuning perception). Then run phases without restarting the camera and MoveIt:
+```bash
+P=$(ros2 pkg prefix cup_manipulation)/share/cup_manipulation/config/params.yaml
+ros2 run cup_manipulation stack_task --ros-args --params-file $P -p phase:=1
+```
+
+In RViz set the fixed frame to `base_link` and add `/cup_markers`, `/grasp_plan`, `/grasp_wrist_poses` and the image `/cup_debug_image`.
 
 `/cup_debug_image` is **not** the live camera feed: it is the top-down height map built from the point cloud (2 Hz), with the detections drawn on it. The live color video is `/camera/camera/color/image_raw` (RViz Image display or `ros2 run rqt_image_view rqt_image_view`).
 
@@ -78,7 +82,7 @@ ros2 launch cup_manipulation bringup.launch.py phase:=3 table_z:=<this arm's TAB
 All go in `src/cup_manipulation/config/params.yaml`.
 
 1. **TABLE_Z.** Run `task:=false`; perception logs the measured table height. Write it down per arm.
-2. **gripper_length.** Distance from `wrist_3_link` to the fingertip center. Lab 5 has two values in the code (0.09 and 0.14). Check by moving to a pose above a marked point.
+2. **gripper_length.** Starts at 0.09, the value you tuned in Lab 5 so the fingers reached far enough down (the starter had 0.14). Smaller = fingers go lower. Check on the first upright pick: the fingertips should end up about `grasp_depth` below the rim.
 3. **jaw_axis_angle_deg.** Which `wrist_3_link` axis the fingers close along (90 = +y). Run phase 3 and check the red jaw arrow in RViz is radial on the rim; if it's tangential, use 0.
 4. **Cup dimensions and nest_pitch.** Measure rim/base diameter, height, and rim-to-rim height of two nested cups.
 5. **Stack location.** Put the first cup outside the workspace box, read its xy from `/cups` (or the markers), set `stack_x/stack_y`. Make sure it's reachable.
@@ -98,7 +102,7 @@ The synthetic clouds are idealized (no shadows, perfect overhead view, no reflec
 
 ## Known risks
 
-- **Upright cup grasp is the core risk.** A 16 oz Solo rim wall is thin and flexible; check that the Hand-E's closing force doesn't crush it (set a low force on the pendant if possible) and that the cup doesn't swing off when carried.
+- **Upright cup grasp is the core risk.** A 16 oz Solo rim wall is thin and flexible; check that the Hand-E's closing force doesn't crush it and that the cup doesn't swing off when carried.
 - **Toppled grasp** needs the camera mount to clear the table with the tool horizontal. The planner tries both wrist rolls and MoveIt rejects the one that hits the table. If neither works, lower `grasp_depth` or tilt the approach.
 - **Camera view:** cups near the edge of the image are seen at a steep angle, which can hide the inside of an upright cup. Keep cups in the middle of the view, or add a second scan pose.
 - **Stack height is counted, not measured.** If a placement fails silently the count drifts. Phase 5 stretch: measure the stack top from the cloud.

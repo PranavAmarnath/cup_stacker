@@ -83,7 +83,7 @@ class StackTask(Node):
                                   float(dp('stack_y', 0.35).value)])
         self.stack_count = int(dp('stack_initial_count', 1).value)
         self.gripper_model = gg.GripperModel(
-            length=float(dp('gripper_length', 0.14).value),
+            length=float(dp('gripper_length', 0.09).value),
             jaw_axis_angle_deg=float(dp('jaw_axis_angle_deg', 90.0).value))
         self.gripper_width = float(dp('gripper_width', 0.075).value)
         self.depth = float(dp('grasp_depth', 0.012).value)

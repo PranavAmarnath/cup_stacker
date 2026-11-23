@@ -1,6 +1,6 @@
-"""Everything except the UR driver.
+"""Camera, perception, MoveIt + RViz and the stacking task (like Lab 5's bringup).
 
-Start the driver first (see README), then:
+After `ros2 run ur7e_utils enable_comms` and `ros2 run ur7e_utils tuck`:
     ros2 launch cup_manipulation bringup.launch.py phase:=1
     ros2 launch cup_manipulation bringup.launch.py phase:=3 table_z:=-0.158
     ros2 launch cup_manipulation bringup.launch.py task:=false      # perception + MoveIt only

@@ -31,7 +31,8 @@
     nest_pitch: 0.013             # MEASURE: rim-to-rim height of two nested cups
 
     # ---- Gripper (MEASURE) --------------------------------------------------------
-    gripper_length: 0.14          # wrist_3_link origin -> fingertip center (Lab 5 had 0.09 and 0.14)
+    gripper_length: 0.09          # wrist_3_link -> fingertips. Lab 5 value (lowered from 0.14 so the
+                                  # fingers reach far enough down). Smaller = fingers go lower.
     gripper_width: 0.075          # body width for the collision box
     jaw_axis_angle_deg: 90.0      # direction the fingers close in the wrist_3_link xy plane, from +x
     gripper_starts_open: true     # /toggle_gripper only toggles; open it before starting
