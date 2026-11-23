@@ -34,13 +34,17 @@
 
     # ---- Gripper (MEASURE) --------------------------------------------------------
     # Convention: "fingertip" = the point midway between the two finger ENDS (not pad centers).
-    gripper_length: 0.09          # wrist_3_link -> fingertip. Lab 5 value (lowered from 0.14 so the
-                                  # fingers reach far enough down). Smaller = fingers go lower.
-    perception_z_offset: 0.0      # added to every perceived height. See README checklist item 2:
-                                  # if the real gripper is 0.14, use gripper_length 0.14 and this -0.05.
+    # Robotiq spec: Hand-E with standard fingers is 146 mm base-to-finger-tips, the UR coupling
+    # adds ~14 mm (16.9 mm, 2.9 mm of it recessed), and Robotiq's TCP is Z = 157 mm. So the
+    # flange-to-finger-ends length is ~0.160. Lab 5 used 0.09 to make cube picks work, which
+    # means perceived heights were ~0.07 too high (camera TF). perception_z_offset corrects
+    # that: for top-down picks 0.160/-0.070 behaves exactly like Lab 5's 0.09/0, and toppled
+    # (sideways) grasps get the real length. Verify with README checklist item 2.
+    gripper_length: 0.160         # wrist_3_link -> finger ends
+    perception_z_offset: -0.070   # added to every perceived height (0.0 in the simulator)
     gripper_width: 0.075          # body width for the collision box
-    gripper_stroke: 0.050         # MEASURE: max finger gap. Hand-E spec is 50 mm; the robot usage
-                                  # guide says 31 mm. Used to keep the outer finger off neighbors.
+    gripper_stroke: 0.050         # max finger gap: 0-50 mm with the standard ALU fingertips (the
+                                  # usage guide says 31 mm; measure). Keeps the outer finger off neighbors.
     jaw_axis_angle_deg: 0.0       # direction the fingers close in the wrist_3_link xy plane, from +x.
                                   # 0 = wrist_3_link x: at tuck the fingers close left-right while
                                   # the camera mount (wrist_3_link +y) points toward you.
@@ -52,9 +56,10 @@
     # the upper section is recessed. That works if the jog is >= ~5 mm (lip + taper + margin).
     rim_lip_width: 0.0035         # measured: lip sticks out 3.5 mm
     rim_lip_height: 0.0038        # measured: lip is 3.8 mm tall
-    finger_pad_height: 0.015      # MEASURE: length of the straight lower finger section (tip to
-                                  # where the jog starts); it all has to sit below the lip
-    lip_clearance: 0.002          # gap between the lip and the top of the pad
+    finger_pad_height: 0.020      # straight lower finger section, tip to the jog (Robotiq
+                                  # HND-FIN-ALU-KIT drawing: 20 mm; jog ~11.5 mm)
+    lip_clearance: 0.005          # lip to the top of the straight section: the jog is a ~45 deg
+                                  # slope, so the face is only recessed past the 3.5 mm lip ~4-5 mm up
     grasp_depth: 0.0              # finger ends below the rim top; 0 = lip + clearance + pad
     pregrasp_standoff: 0.08       # straight-line approach length
     carry_height: 0.30            # fingertip height above the table while carrying

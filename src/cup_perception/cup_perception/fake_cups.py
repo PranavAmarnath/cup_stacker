@@ -52,7 +52,7 @@ class FakeCups(Node):
         table_z = float(dp('table_z', -0.16).value)
         xr = (float(dp('workspace_x_min', -0.30).value), float(dp('workspace_x_max', 0.30).value))
         yr = (float(dp('workspace_y_min', 0.35).value), float(dp('workspace_y_max', 0.85).value))
-        self.gripper_length = float(dp('gripper_length', 0.09).value)
+        self.gripper_length = float(dp('gripper_length', 0.160).value)
         scene_arg = str(dp('scene', 'default').value)
 
         if scene_arg.startswith('random'):

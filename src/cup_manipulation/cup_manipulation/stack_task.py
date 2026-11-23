@@ -94,7 +94,7 @@ class StackTask(Node):
         self.stack_count = int(dp('stack_initial_count', 1).value)
         cam = [float(v) for v in dp('camera_xyz', [-0.025, 0.13, 0.0]).value]
         self.gripper_model = gg.GripperModel(
-            length=float(dp('gripper_length', 0.09).value),
+            length=float(dp('gripper_length', 0.160).value),
             jaw_axis_angle_deg=float(dp('jaw_axis_angle_deg', 0.0).value),
             open_width=float(dp('gripper_stroke', 0.050).value),
             mount_dir=(cam[0], cam[1], 0.0))   # camera mount offset in wrist_3_link (Lab 5 TF)
@@ -103,8 +103,8 @@ class StackTask(Node):
         # below the lip, and the pinch is aimed at the wall radius at mid-pad.
         lip_w = float(dp('rim_lip_width', 0.0035).value)
         lip_h = float(dp('rim_lip_height', 0.0038).value)
-        pad_h = float(dp('finger_pad_height', 0.015).value)
-        lip_clear = float(dp('lip_clearance', 0.002).value)
+        pad_h = float(dp('finger_pad_height', 0.020).value)
+        lip_clear = float(dp('lip_clearance', 0.005).value)
         self.depth = float(dp('grasp_depth', 0.0).value) or gg.lip_clear_depth(
             lip_h, lip_clear, pad_h)
         cup_base_r = float(dp('cup_base_radius', [0.03165]).value[0])

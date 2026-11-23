@@ -98,7 +98,7 @@ All go in `src/cup_manipulation/config/params.yaml`.
 2. **gripper_length vs. camera height.** In Lab 5 the fingers stopped ~5 cm above the cube and lowering GRIPPER_LENGTH from 0.14 to 0.09 fixed it. Pointing down, a short gripper and a camera that reads 5 cm too high look the same, so that worked. For toppled cups the tool is horizontal, so `gripper_length` acts sideways and the two must be separated. Test (from the Lab 5 chat):
    - Measure the real flange-to-fingertip length $L$ with a ruler.
    - Freedrive until the fingertips just touch the table, then `ros2 run tf2_ros tf2_echo base_link wrist_3_link`. Real table height $= z_\text{wrist} - L$.
-   - Evidence so far points to the camera, not the gripper: Lab 5's starter code uses `GRIPPER_LENGTH = 0.14`, and its gripper collision box reaches 0.185 m below the flange. Expect $L \approx 0.14$, not 0.09.
+   - Robotiq's drawings settle the gripper side: 146 mm base-to-finger-tips + ~14 mm UR coupling ≈ **0.160 m** (Robotiq TCP: 157 mm). 0.09 is physically impossible (the body alone is 100.5 mm), so Lab 5's fix was cancelling a perception error of ≈ 0.07 m. `params.yaml` now has `gripper_length: 0.160`, `perception_z_offset: -0.070`, which is identical to Lab 5 for top-down picks. Confirm with the test below and adjust the offset.
    - If that matches the TABLE_Z perception logs (≈ −0.16): set `gripper_length` to $L$, `perception_z_offset` 0.
    - If perception reads higher by some amount $\Delta$: set `gripper_length` to $L$ and `perception_z_offset` to $-\Delta$.
 3. **jaw_axis_angle_deg.** Which `wrist_3_link` axis the fingers close along. Set to 0 (x): at tuck the fingers close left-right while the camera mount points toward you (`wrist_3_link` +y, per the Lab 5 TF and the UR7e kinematics). Confirm in phase 3 that the red jaw arrow in RViz is radial on the rim. Toppled cups are then pinched on the left or right rim so the mount faces up.
@@ -131,7 +131,7 @@ ros2 run cup_perception fake_cups --ros-args --params-file $P -p scene:=random:4
 ```
 ```bash
 P=$(ros2 pkg prefix cup_manipulation)/share/cup_manipulation/config/params.yaml
-ros2 run cup_manipulation stack_task --ros-args --params-file $P -p phase:=all_cups -p trajectory_controller:=joint_trajectory_controller
+ros2 run cup_manipulation stack_task --ros-args --params-file $P -p phase:=all_cups -p trajectory_controller:=joint_trajectory_controller -p perception_z_offset:=0.0
 ```
 Pass: the log ends with `Finished: 4 cup(s) stacked` and `fake_cups` logs a pick within a few mm
 of each rim center. Try several `scene:=random:<n>:<seed>` values and every phase. The fake
