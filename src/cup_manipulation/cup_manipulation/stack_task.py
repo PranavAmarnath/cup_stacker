@@ -94,6 +94,7 @@ class StackTask(Node):
         self.gripper_model = gg.GripperModel(
             length=float(dp('gripper_length', 0.09).value),
             jaw_axis_angle_deg=float(dp('jaw_axis_angle_deg', 90.0).value),
+            open_width=float(dp('gripper_stroke', 0.050).value),
             mount_dir=(cam[0], cam[1], 0.0))   # camera mount offset in wrist_3_link (Lab 5 TF)
         self.gripper_width = float(dp('gripper_width', 0.075).value)
         self.depth = float(dp('grasp_depth', 0.012).value)
@@ -105,6 +106,13 @@ class StackTask(Node):
         self.scan_joints = list(dp('scan_joints', [0.0]).value)
         self.camera_box = (list(dp('camera_box_size', [0.10, 0.08, 0.06]).value),
                            list(dp('camera_box_center', [0.025, 0.10, 0.0]).value))
+        names = list(dp('obstacle_names', ['wall', 'computer']).value)
+        boxes = [float(v) for v in dp('obstacle_boxes', [2.0, 0.5, 3.0, 0.0, -1.0, 0.5,
+                                                         0.35, 0.25, 1.0, 0.1, 1.0, 0.02]).value]
+        if len(boxes) != 6 * len(names):
+            raise ValueError('obstacle_boxes needs 6 numbers (size xyz, center xyz) per name')
+        self.obstacles = [(n, boxes[6 * i:6 * i + 3], boxes[6 * i + 3:6 * i + 6])
+                          for i, n in enumerate(names)]
         vel = float(dp('velocity_scale', 0.2).value)
         starts_open = bool(dp('gripper_starts_open', True).value)
 
@@ -158,7 +166,7 @@ class StackTask(Node):
         m.switch_to_trajectory_controller()
         scan = self._scan_pose()
         self.scene.setup_static(self.table_z, self.gripper_model.length, self.gripper_width,
-                                self.camera_box)
+                                self.camera_box, self.obstacles)
         if not self.dry_run:
             self.gripper.open()
 
@@ -173,7 +181,7 @@ class StackTask(Node):
             if not table_set:
                 self.table_z = arr.table_z + self.z_offset
                 self.scene.setup_static(self.table_z, self.gripper_model.length,
-                                        self.gripper_width, self.camera_box)
+                                        self.gripper_width, self.camera_box, self.obstacles)
                 table_set = True
 
             cups = [c for c in arr.cups if c.confidence >= self.min_conf

@@ -28,8 +28,18 @@ class CameraTF(Node):
         (t.transform.rotation.x, t.transform.rotation.y,
          t.transform.rotation.z, t.transform.rotation.w) = (float(v) for v in q)
         self.br = StaticTransformBroadcaster(self)
-        self.br.sendTransform(t)   # latched; no need to republish
+        self.br.sendTransform(t)
+        # Republish like Lab 5's node (20 Hz there). The RealSense driver also parents
+        # camera_depth_optical_frame (to camera_depth_frame) unless publish_tf is false, and tf2
+        # keeps whichever static parent arrived last. bringup sets publish_tf false; republishing
+        # keeps this one winning if the camera is ever launched some other way.
+        self.tf = t
+        self.create_timer(1.0, self._republish)
         self.get_logger().info(f'{parent} -> {child}: xyz={xyz}, rpy={np.round(rpy, 3).tolist()}')
+
+    def _republish(self):
+        self.tf.header.stamp = self.get_clock().now().to_msg()
+        self.br.sendTransform(self.tf)
 
 
 def main():

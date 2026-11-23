@@ -37,6 +37,8 @@
     perception_z_offset: 0.0      # added to every perceived height. See README checklist item 2:
                                   # if the real gripper is 0.14, use gripper_length 0.14 and this -0.05.
     gripper_width: 0.075          # body width for the collision box
+    gripper_stroke: 0.050         # MEASURE: max finger gap. Hand-E spec is 50 mm; the robot usage
+                                  # guide says 31 mm. Used to keep the outer finger off neighbors.
     jaw_axis_angle_deg: 90.0      # direction the fingers close in the wrist_3_link xy plane, from +x
     gripper_starts_open: true     # /toggle_gripper only toggles; open it before starting
 
@@ -53,6 +55,12 @@
     # [pan, shoulder_lift, elbow, wrist_1, wrist_2, wrist_3]. Camera looks straight down from
     # ~0.59 m above the table. Set to [0.0] to use wherever the arm is when the task starts.
     scan_joints: [4.7296, -1.8401, -1.4291, -1.4021, 1.5817, -3.1329]
+
+    # Fixed lab obstacles (Lab 5 obstacles.yaml), base_link. 6 numbers per box:
+    # size x y z, center x y z. The table is added separately at the measured TABLE_Z.
+    obstacle_names: ["wall", "computer"]
+    obstacle_boxes: [2.00, 0.50, 3.00, 0.00, -1.00, 0.50,
+                     0.35, 0.25, 1.00, 0.10, 1.00, 0.02]
 
     # Collision box for the camera mount on wrist_3_link (from Lab 5 obstacles.yaml)
     camera_box_size: [0.10, 0.08, 0.06]

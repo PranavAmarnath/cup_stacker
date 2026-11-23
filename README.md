@@ -93,13 +93,16 @@ All go in `src/cup_manipulation/config/params.yaml`.
 2. **gripper_length vs. camera height.** In Lab 5 the fingers stopped ~5 cm above the cube and lowering GRIPPER_LENGTH from 0.14 to 0.09 fixed it. Pointing down, a short gripper and a camera that reads 5 cm too high look the same, so that worked. For toppled cups the tool is horizontal, so `gripper_length` acts sideways and the two must be separated. Test (from the Lab 5 chat):
    - Measure the real flange-to-fingertip length $L$ with a ruler.
    - Freedrive until the fingertips just touch the table, then `ros2 run tf2_ros tf2_echo base_link wrist_3_link`. Real table height $= z_\text{wrist} - L$.
+   - Evidence so far points to the camera, not the gripper: Lab 5's starter code uses `GRIPPER_LENGTH = 0.14`, and its gripper collision box reaches 0.185 m below the flange. Expect $L \approx 0.14$, not 0.09.
    - If that matches the TABLE_Z perception logs (≈ −0.16): set `gripper_length` to $L$, `perception_z_offset` 0.
    - If perception reads higher by some amount $\Delta$: set `gripper_length` to $L$ and `perception_z_offset` to $-\Delta$.
 3. **jaw_axis_angle_deg.** Which `wrist_3_link` axis the fingers close along (90 = +y). Run phase 3 and check the red jaw arrow in RViz is radial on the rim; if it's tangential, use 0.
 4. **Cup dimensions and nest_pitch.** Measure rim/base diameter, height, and rim-to-rim height of two nested cups.
 5. **Stack location.** Put the first cup outside the workspace box, read its xy from `/cups` (or the markers), set `stack_x/stack_y`. Make sure it's reachable.
 6. **Record clouds for home.** `ros2 launch cup_manipulation bringup.launch.py task:=false dump_dir:=$HOME/cup_clouds`, then arrange cups in many layouts (upright, toppled in all directions, close together but not touching). Copy the `.npy` files out and tune perception at home with `tools/run_on_npy.py`.
-7. **Gripper state.** `/toggle_gripper` only toggles. Open the gripper before starting (or set `gripper_starts_open: false`).
+7. **Gripper stroke.** Measure the fully open finger gap and set `gripper_stroke` (the robot usage guide says 31 mm, the Hand-E spec says 50 mm).
+8. **Camera TF.** `ros2 run tf2_ros tf2_echo base_link camera_depth_optical_frame` must print a transform. bringup starts the RealSense with `publish_tf:=false` so `camera_tf` is the frame's only parent.
+9. **Gripper state.** `/toggle_gripper` only toggles. Open the gripper before starting (or set `gripper_starts_open: false`).
 
 ## Test without the robot (fake hardware)
 
