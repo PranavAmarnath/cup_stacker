@@ -33,7 +33,7 @@ from visualization_msgs.msg import Marker, MarkerArray
 from cup_interfaces.msg import Cup, CupArray
 from cup_manipulation import grasp_geometry as gg
 from cup_manipulation.motion import Gripper, Motion, make_pose, np3
-from cup_manipulation.scene import Scene
+from cup_manipulation.scene import Scene, held_cup_object
 
 ARM_JOINTS = ['shoulder_pan_joint', 'shoulder_lift_joint', 'elbow_joint',
               'wrist_1_joint', 'wrist_2_joint', 'wrist_3_joint']
@@ -206,7 +206,9 @@ class StackTask(Node):
                 self._dry_run(targets, cups)
                 return
 
-            target = max(targets, key=lambda c: np.linalg.norm(np3(c.footprint_center)[:2]))
+            # Upright cups first (clears obstacles around the toppled ones), then farthest first.
+            target = max(targets, key=lambda c: (c.state == Cup.UPRIGHT,
+                                                 np.linalg.norm(np3(c.footprint_center)[:2])))
             # Every other cup is an obstacle, including ones we are skipping for now.
             others = [c for c in arr.cups if c is not target]
             plan = self.plan(target, others)
@@ -281,13 +283,14 @@ class StackTask(Node):
                 fail('pre-grasp IK')
                 continue
             p.grasp_pose = g.wrist_pose(g_model)
-            if self.motion.ik(*p.grasp_pose, seed=p.pregrasp_js, avoid_collisions=False) is None:
+            if self.motion.ik(*p.grasp_pose, seed=p.pregrasp_js) is None:
                 fail('grasp IK')
                 continue
             lift_f = g.fingertip.copy()
             lift_f[2] = max(lift_f[2] + 0.05, self.table_z + self.carry_height)
             p.lift_pose = g.wrist_pose(g_model, fingertip=lift_f)
-            lift_js = self.motion.ik(*p.lift_pose, seed=p.pregrasp_js)
+            held = [self._held_cup(g, target)]   # check every carrying pose with the cup on
+            lift_js = self.motion.ik(*p.lift_pose, seed=p.pregrasp_js, attached=held)
             if lift_js is None:
                 fail('lift IK')
                 continue
@@ -296,12 +299,12 @@ class StackTask(Node):
             if cup.state == 'toppled':
                 rot_hold = gg.rotate_approach_down(g.rot)
                 p.reorient_pose = g.wrist_pose(g_model, fingertip=lift_f, rot=rot_hold)
-                p.reorient_js = self.motion.ik(*p.reorient_pose, seed=lift_js)
+                p.reorient_js = self.motion.ik(*p.reorient_pose, seed=lift_js, attached=held)
                 if p.reorient_js is None:
                     fail('mouth-up IK')
                     continue
             place_seed = p.reorient_js if p.reorient_js is not None else lift_js
-            if not self._plan_place(p, g, rot_hold, stack_top, seed=place_seed):
+            if not self._plan_place(p, g, rot_hold, stack_top, seed=place_seed, attached=held):
                 fail('stack IK')
             else:
                 p.fingertips = [g.pregrasp, g.fingertip, lift_f]
@@ -314,7 +317,8 @@ class StackTask(Node):
                                f'failed at: {fails})')
         return None
 
-    def _plan_place(self, p: PickPlacePlan, g: gg.Grasp, rot_hold: R, stack_top, seed):
+    def _plan_place(self, p: PickPlacePlan, g: gg.Grasp, rot_hold: R, stack_top, seed,
+                    attached=()):
         rel_z = gg.release_rim_z(stack_top, self.pitch, self.depth, self.release_clearance)
         above_z = max(rel_z, stack_top + self.cup_height + 0.03)
         # The held cup keeps its orientation; we may spin the wrist about z to reach the stack.
@@ -325,11 +329,11 @@ class StackTask(Node):
             f_rel = gg.place_fingertip(g, rot, [*self.stack_xy, rel_z])
             f_above = gg.place_fingertip(g, rot, [*self.stack_xy, above_z])
             above = g.wrist_pose(self.gripper_model, fingertip=f_above, rot=rot)
-            js = self.motion.ik(*above, seed=seed)
+            js = self.motion.ik(*above, seed=seed, attached=attached)
             if js is None:
                 continue
             release = g.wrist_pose(self.gripper_model, fingertip=f_rel, rot=rot)
-            if self.motion.ik(*release, seed=js, avoid_collisions=False) is None:
+            if self.motion.ik(*release, seed=js) is None:   # arm checked; cup not modeled
                 continue
             p.above_stack_js, p.above_stack_pose, p.release_pose = js, above, release
             p.fingertips += [f_above, f_rel]
@@ -340,14 +344,21 @@ class StackTask(Node):
     def execute(self, p: PickPlacePlan, target: Cup) -> bool:
         m, grip = self.motion, self.gripper
         g = p.grasp
-        # Held cup in the tool frame: center halfway down the axis from the rim.
-        u_tool = g.rot.inv().apply(-g.approach)
-        center_tool = g.cup_offset_tool - 0.5 * target.length * u_tool
+        held = self._held_cup(g, target)
 
-        def close_and_attach():
-            ok = grip.close()
-            self.scene.attach_cup(center_tool, u_tool, target.rim_radius, target.length)
+        # Every arm move is collision-checked. The held cup is added to the model only after
+        # it is lifted off the table (it rests on the table at the start of the lift) and taken
+        # out just before lowering it into the stack (it is meant to go inside the top cup).
+
+        def lift():
+            ok = m.move_linear([p.lift_pose], 0.9) or m.move_joints(p.lift_js)
+            if ok:
+                self.scene.attach_held(held)
             return ok
+
+        def lower():
+            self.scene.detach_cup()
+            return m.move_linear([p.release_pose])
 
         def release_and_detach():
             ok = grip.open()
@@ -357,18 +368,16 @@ class StackTask(Node):
         steps = [
             ('pre-grasp', lambda: m.move_joints(p.pregrasp_js)),
             ('approach', lambda: m.move_linear([p.grasp_pose])),
-            ('close', close_and_attach),
-            ('lift', lambda: m.move_linear([p.lift_pose], 0.9, avoid_collisions=False)
-             or m.move_joints(p.lift_js)),
+            ('close', grip.close),
+            ('lift', lift),
         ]
         if target.state == Cup.TOPPLED:
             steps.append(('rotate mouth-up', lambda: m.move_linear([p.reorient_pose], 0.9)
                           or m.move_joints(p.reorient_js)))
         steps += [
             ('to stack', lambda: m.move_joints(p.above_stack_js)),
-            # The held cup goes inside the stack's top cup by design, so no collision check.
-            ('lower', lambda: m.move_linear([p.release_pose], avoid_collisions=False)),
-            ('release', release_and_detach),
+            ('lower', lower),
+            ('release', grip.open),
             ('retreat', lambda: m.move_linear([p.above_stack_pose], 0.9)),
         ]
         holding = False
@@ -394,6 +403,13 @@ class StackTask(Node):
             elif name == 'release':
                 holding = False
         return True
+
+    @staticmethod
+    def _held_cup(g: gg.Grasp, target: Cup):
+        """The cup as a cylinder on wrist_3_link once grasped (center halfway from the rim)."""
+        u_tool = g.rot.inv().apply(-g.approach)
+        center_tool = g.cup_offset_tool - 0.5 * target.length * u_tool
+        return held_cup_object(center_tool, u_tool, target.rim_radius, target.length)
 
     def _tool_pose(self):
         """Current (wrist_3_link rotation, fingertip position) from TF, or None."""
@@ -435,8 +451,7 @@ class StackTask(Node):
             # Back out along the tool axis: straight up for a mouth-up cup, out of the opening
             # for one on its side.
             a = rot.apply([0, 0, 1])
-            m.move_linear([g.wrist_pose(model, fingertip=f_down - 0.08 * a, rot=rot)], 0.5,
-                          avoid_collisions=False)
+            m.move_linear([g.wrist_pose(model, fingertip=f_down - 0.08 * a, rot=rot)], 0.5)
 
     def _recover(self, scan):
         """Back off safely: open, go up, return to the scan pose."""

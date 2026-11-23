@@ -106,8 +106,9 @@ class Motion:
             self.log.warn(f'Could not switch to {self.controller}')
 
     # ------------------------------------------------------------------ planning
-    def ik(self, pos, quat, seed: JointState = None, avoid_collisions=True):
-        """IK for wrist_3_link at (pos, quat xyzw). Returns JointState or None."""
+    def ik(self, pos, quat, seed: JointState = None, avoid_collisions=True, attached=()):
+        """IK for wrist_3_link at (pos, quat xyzw). Returns JointState or None.
+        attached: extra AttachedCollisionObjects (e.g. a cup we will be holding there)."""
         req = GetPositionIK.Request()
         r = req.ik_request
         r.group_name = GROUP
@@ -116,6 +117,7 @@ class Motion:
         # is_diff: apply the seed on top of MoveIt's current state. With is_diff=False MoveIt
         # drops the attached gripper/camera/cup boxes, so IK would not check them for collisions.
         r.robot_state.is_diff = True
+        r.robot_state.attached_collision_objects = list(attached)
         r.pose_stamped = PoseStamped()
         r.pose_stamped.header.frame_id = BASE
         r.pose_stamped.pose = make_pose(pos, quat)
@@ -124,7 +126,7 @@ class Motion:
         res = wait_future(self.ik_cli.call_async(req), 5.0)
         if res is None or res.error_code.val != res.error_code.SUCCESS:
             return None
-        return res.solution.joint_state
+        return nearest_equivalent(res.solution.joint_state, r.robot_state.joint_state)
 
     def plan_to_joints(self, target: JointState, tol=0.01):
         req = GetMotionPlan.Request()
@@ -260,6 +262,28 @@ class Gripper:
 
     def close(self) -> bool:
         return True if not self.is_open else self._toggle()
+
+
+# ur_description joint limits (UR7e): +/-2pi except the elbow, which is limited to +/-pi.
+JOINT_LIMITS = {'elbow_joint': np.pi}
+
+
+def nearest_equivalent(sol: JointState, seed: JointState, margin: float = 0.5) -> JointState:
+    """UR joints turn +/-2pi, so q and q +/- 2pi are the same pose. IK can return either; take
+    the one nearest the seed so the planner is not asked to spin a joint a full turn (a long,
+    sweeping move that may hit the wall or computer). Prefer values at least `margin` inside
+    the joint limit, so the straight-line moves that follow have room to turn."""
+    ref = dict(zip(seed.name, seed.position))
+    out = []
+    for n, q in zip(sol.name, sol.position):
+        if n in ref:
+            lim = JOINT_LIMITS.get(n, 2 * np.pi)
+            opts = [q + 2 * np.pi * k for k in (-1, 0, 1) if abs(q + 2 * np.pi * k) <= lim]
+            roomy = [o for o in opts if abs(o) <= lim - margin] or opts
+            q = min(roomy, key=lambda o: abs(o - ref[n]))
+        out.append(float(q))
+    sol.position = out
+    return sol
 
 
 def joint_distance(a: JointState, b: JointState) -> float:

@@ -69,26 +69,11 @@ class Scene:
                 touch_links=TOUCH))
         return self._apply(s)
 
-    def attach_cup(self, center_tool, axis_tool, radius, height) -> bool:
-        """Model the held cup as a cylinder on wrist_3_link so carry moves avoid hitting things
-        with it. center_tool / axis_tool: cup center and axis in the wrist_3_link frame."""
-        a = np.asarray(axis_tool, float)
-        a = a / np.linalg.norm(a)
-        # rotation taking the cylinder's z axis onto the cup axis
-        k = np.cross([0, 0, 1], a)
-        if np.linalg.norm(k) < 1e-9:
-            q = [0.0, 0.0, 0.0, 1.0] if a[2] > 0 else [1.0, 0.0, 0.0, 0.0]
-        else:
-            ang = np.arccos(np.clip(a[2], -1, 1))
-            q = Rot.from_rotvec(k / np.linalg.norm(k) * ang).as_quat()
-        co = _obj('held_cup', 'wrist_3_link', SolidPrimitive.CYLINDER, [height, radius],
-                  center_tool)
-        p = co.primitive_poses[0].orientation
-        p.x, p.y, p.z, p.w = (float(v) for v in q)
+    def attach_held(self, aco: AttachedCollisionObject) -> bool:
+        """Attach the held cup (from held_cup_object) so carry moves avoid hitting things."""
         s = PlanningScene(is_diff=True)
         s.robot_state.is_diff = True
-        s.robot_state.attached_collision_objects.append(AttachedCollisionObject(
-            link_name='wrist_3_link', object=co, touch_links=TOUCH))
+        s.robot_state.attached_collision_objects.append(aco)
         return self._apply(s)
 
     def detach_cup(self) -> bool:
@@ -121,3 +106,21 @@ class Scene:
                      [xy[0], xy[1], table_z + h / 2]))
             self._cup_ids.append(cid)
         return self._apply(s)
+
+
+def held_cup_object(center_tool, axis_tool, radius, height) -> AttachedCollisionObject:
+    """The held cup as a cylinder attached to wrist_3_link (center and axis in that frame).
+    Used both in the planning scene while carrying and in IK checks before picking."""
+    a = np.asarray(axis_tool, float)
+    a = a / np.linalg.norm(a)
+    # rotation taking the cylinder's z axis onto the cup axis
+    k = np.cross([0, 0, 1], a)
+    if np.linalg.norm(k) < 1e-9:
+        q = [0.0, 0.0, 0.0, 1.0] if a[2] > 0 else [1.0, 0.0, 0.0, 0.0]
+    else:
+        ang = np.arccos(np.clip(a[2], -1, 1))
+        q = Rot.from_rotvec(k / np.linalg.norm(k) * ang).as_quat()
+    co = _obj('held_cup', 'wrist_3_link', SolidPrimitive.CYLINDER, [height, radius], center_tool)
+    p = co.primitive_poses[0].orientation
+    p.x, p.y, p.z, p.w = (float(v) for v in q)
+    return AttachedCollisionObject(link_name='wrist_3_link', object=co, touch_links=TOUCH)
