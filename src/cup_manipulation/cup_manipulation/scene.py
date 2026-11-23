@@ -58,7 +58,7 @@ class Scene:
                 _obj(obj_id, 'base_link', SolidPrimitive.BOX, size, center))
         s.robot_state.is_diff = True
         # Gripper: box from the flange to just short of the fingertips, so the fingers can
-        # reach the rim without "colliding" with a cup we are about to grasp.
+        # reach the wall without "colliding" with a cup we are about to grasp.
         g_len = gripper_length - 0.015
         for obj_id, size, center in [
                 ('gripper', [gripper_width, gripper_width, g_len], [0.0, 0.0, g_len / 2]),

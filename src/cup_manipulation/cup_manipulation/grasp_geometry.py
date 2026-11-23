@@ -2,15 +2,15 @@
 
 One grasp model covers both cases:
 
-    pinch point   P = c + R n          (c = rim center, R = rim radius, n radial, n ⟂ u)
+    pinch point   P = c + (R - i) n    (c = rim center, R = rim radius, i = wall inset, n radial)
     fingertip     f = P - d u          (d = grasp depth below the rim, u = cup axis base->rim)
     approach      a = -u               (tool +z, i.e. wrist_3_link +z, points into the cup)
-    jaw axis      n                    (fingers close across the rim wall: one inside, one out)
+    jaw axis      n                    (fingers close across the wall: one inside, one out)
 
 Upright cup:  u = +z, so the tool points straight down (Lab 5 orientation) and n is any
-              horizontal direction around the rim.
+              horizontal direction around the wall.
 Toppled cup:  u is ~horizontal, so the tool comes in sideways through the opening and pinches
-              the rim at the top, left or right, whichever keeps the camera mount pointing up
+              the wall at the top, left or right, whichever keeps the camera mount pointing up
               (left/right for the lab gripper). Rotating the tool so a points
               down afterwards leaves the cup hanging mouth-up, i.e. the same grasp as an
               upright cup, so placing on the stack is shared code.
@@ -83,7 +83,7 @@ def wrist_position(fingertip, rot: R, gripper_length: float):
 
 
 def up_radial(axis):
-    """Unit vector ⟂ axis, pointing as close to world +z as possible (top of a toppled rim)."""
+    """Unit vector ⟂ axis, pointing as close to world +z as possible (top of a toppled cup)."""
     u = unit(axis)
     v = Z - np.dot(Z, u) * u
     if np.linalg.norm(v) < 1e-6:          # axis is vertical; any horizontal direction works
@@ -124,8 +124,9 @@ def grasp_candidates(cup: CupPose, gripper: GripperModel, depth: float = 0.012,
     """Ranked grasp candidates.
 
     obstacles: list of (xy center, radius) footprints of the *other* cups.
-    Upright: try n_angles directions around the rim; prefer room for the outer finger,
-    then the side facing the robot (shorter reach). Toppled: pinch the top of the rim.
+    Upright: try n_angles directions around the wall; prefer room for the outer finger,
+    then the side facing the robot (shorter reach). Toppled: pinch the top, left or right
+    of the wall, whichever keeps the camera mount up.
     """
     out = []
     if cup.state == 'upright':
@@ -145,10 +146,10 @@ def grasp_candidates(cup: CupPose, gripper: GripperModel, depth: float = 0.012,
                 out.append(g)
     elif cup.state == 'toppled':
         # The tool is horizontal, so the camera mount must end up on top, away from the
-        # table. Which rim point allows that depends on the fingers: if they close along the
-        # axis the mount sticks out of, pinch the top of the rim; if they close across it
+        # table. Which point on the wall allows that depends on the fingers: if they close along
+        # the axis the mount sticks out of, pinch the top of the wall; if they close across it
         # (the lab Hand-E: left-right at tuck, mount toward you), pinch the left or right
-        # rim. Try top/left/right with both wrist rolls and keep the mount-up ones.
+        # wall. Try top/left/right with both wrist rolls and keep the mount-up ones.
         n_top = up_radial(cup.axis)
         n_side = unit(np.cross(unit(cup.axis), n_top))     # horizontal, across the opening
         cands = [make_grasp(cup, n, gripper, depth, standoff, flip, pinch_inset)
@@ -172,7 +173,7 @@ def mount_up(rot: R, gripper: GripperModel) -> float:
 def rotate_approach_down(rot: R) -> R:
     """Smallest rotation that turns the tool's approach axis to point straight down.
 
-    For a toppled-cup grasp this swings the cup mouth-up while it hangs from the rim.
+    For a toppled-cup grasp this swings the cup mouth-up while it hangs from the wall.
     """
     a = rot.apply(Z)
     target = -Z
