@@ -23,9 +23,11 @@ from rcl_interfaces.msg import ParameterDescriptor
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
 from rclpy.node import Node
+from rclpy.duration import Duration
 from rclpy.time import Time
 from scipy.spatial.transform import Rotation as R
 from sensor_msgs.msg import JointState
+from tf2_ros import Buffer, TransformException, TransformListener
 from visualization_msgs.msg import Marker, MarkerArray
 
 from cup_interfaces.msg import Cup, CupArray
@@ -115,6 +117,8 @@ class StackTask(Node):
                           for i, n in enumerate(names)]
         vel = float(dp('velocity_scale', 0.2).value)
         starts_open = bool(dp('gripper_starts_open', True).value)
+        # Testing only: name of an execute() step (e.g. "to stack") to fail once on purpose.
+        self.test_fail_step = str(dp('test_fail_step', '').value)
 
         # scaled_joint_trajectory_controller on the real arm; joint_trajectory_controller for
         # the driver's fake hardware (see README "Test without the robot").
@@ -130,6 +134,8 @@ class StackTask(Node):
         self.plan_pub = self.create_publisher(MarkerArray, '/grasp_plan', 1)
         self.wrist_pub = self.create_publisher(PoseArray, '/grasp_wrist_poses', 1)
         self.failed_xy = []
+        self.tf_buffer = Buffer()
+        self.tf_listener = TransformListener(self.tf_buffer, self)
 
         self.get_logger().info(
             f'Phase {phase}: allowed={allowed}, max_cups={max_cups or "all"}, '
@@ -184,9 +190,10 @@ class StackTask(Node):
                                         self.gripper_width, self.camera_box, self.obstacles)
                 table_set = True
 
+            n_seen = len(arr.cups)
             cups = [c for c in arr.cups if c.confidence >= self.min_conf
                     and np.linalg.norm(np3(c.footprint_center)[:2] - self.stack_xy) > 0.12
-                    and not self._failed_twice(c)]
+                    and not self._failed_twice(c, n_seen)]
             targets = [c for c in cups if STATE_NAMES[c.state] in self.allowed]
             self.get_logger().info(
                 f'Saw {len(arr.cups)} cups ({", ".join(STATE_NAMES[c.state] for c in arr.cups)}); '
@@ -200,10 +207,11 @@ class StackTask(Node):
                 return
 
             target = max(targets, key=lambda c: np.linalg.norm(np3(c.footprint_center)[:2]))
-            others = [c for c in cups if c is not target]
+            # Every other cup is an obstacle, including ones we are skipping for now.
+            others = [c for c in arr.cups if c is not target]
             plan = self.plan(target, others)
             if plan is None:
-                self._mark_failed(target)
+                self._mark_failed(target, n_seen)
                 continue
             self.publish_plan([plan])
             if self.execute(plan, target):
@@ -211,7 +219,7 @@ class StackTask(Node):
                 picked += 1
                 self.get_logger().info(f'Stacked cup {picked}. Stack now {self.stack_count}.')
             else:
-                self._mark_failed(target)
+                self._mark_failed(target, n_seen)
                 self._recover(scan)
             if self.max_cups and picked >= self.max_cups:
                 break
@@ -363,12 +371,72 @@ class StackTask(Node):
             ('release', release_and_detach),
             ('retreat', lambda: m.move_linear([p.above_stack_pose], 0.9)),
         ]
+        holding = False
         for name, fn in steps:
             self.get_logger().info(f'-> {name}')
-            if not fn():
+            if name == self.test_fail_step:          # rehearse recovery: fail this step once
+                self.test_fail_step = ''
+                self.get_logger().warn(f'test_fail_step: pretending "{name}" failed')
+                ok = False
+            else:
+                ok = fn()
+            if not ok:
                 self.get_logger().error(f'Step "{name}" failed')
+                if holding and name != 'lower':
+                    self._set_down(g, target)
+                elif holding:
+                    # Already over the stack: let it go there rather than carry it back.
+                    self.get_logger().warn('Could not lower onto the stack; releasing above it')
+                    release_and_detach()
                 return False
+            if name == 'close':
+                holding = True
+            elif name == 'release':
+                holding = False
         return True
+
+    def _tool_pose(self):
+        """Current (wrist_3_link rotation, fingertip position) from TF, or None."""
+        try:
+            tf = self.tf_buffer.lookup_transform('base_link', 'wrist_3_link', Time(),
+                                                 timeout=Duration(seconds=1.0))
+        except TransformException as ex:
+            self.get_logger().error(f'No TF base_link -> wrist_3_link: {ex}')
+            return None
+        t, q = tf.transform.translation, tf.transform.rotation
+        rot = R.from_quat([q.x, q.y, q.z, q.w])
+        return rot, np.array([t.x, t.y, t.z]) + self.gripper_model.length * rot.apply([0, 0, 1])
+
+    def _set_down(self, g: gg.Grasp, target: Cup):
+        """A step failed while holding a cup: put it down on the table under where it is now,
+        in its current orientation, instead of dropping it from carry height. If it was
+        already turned mouth-up it lands upright and the next pass picks it as an upright cup;
+        otherwise it goes back down on its side."""
+        m, model = self.motion, self.gripper_model
+        pose = self._tool_pose()
+        ok = False
+        if pose is not None:
+            rot, f = pose
+            rim = f + rot.apply(g.cup_offset_tool)
+            if gg.held_cup_axis(g, rot)[2] > 0.9:                     # mouth-up
+                rim_z = self.table_z + self.cup_height + self.release_clearance
+                how = 'upright'
+            else:                                                     # still on its side
+                rim_z = target.rim_center.z + self.z_offset + self.release_clearance
+                how = 'on its side'
+            f_down = gg.place_fingertip(g, rot, [rim[0], rim[1], rim_z])
+            self.get_logger().warn(f'Setting the cup down {how} at {np.round(rim[:2], 3)}')
+            ok = m.move_linear([g.wrist_pose(model, fingertip=f_down, rot=rot)], 0.9)
+        if not ok:
+            self.get_logger().error('Could not set the cup down; releasing it where it is')
+        self.gripper.open()
+        self.scene.detach_cup()
+        if ok:
+            # Back out along the tool axis: straight up for a mouth-up cup, out of the opening
+            # for one on its side.
+            a = rot.apply([0, 0, 1])
+            m.move_linear([g.wrist_pose(model, fingertip=f_down - 0.08 * a, rot=rot)], 0.5,
+                          avoid_collisions=False)
 
     def _recover(self, scan):
         """Back off safely: open, go up, return to the scan pose."""
@@ -377,12 +445,16 @@ class StackTask(Node):
         if not self.motion.move_joints(scan):
             self.get_logger().error('Could not return to scan pose. Freedrive the arm and restart.')
 
-    def _mark_failed(self, c: Cup):
-        self.failed_xy.append(np3(c.footprint_center)[:2])
+    def _mark_failed(self, c: Cup, n_seen: int):
+        self.failed_xy.append((np3(c.footprint_center)[:2], n_seen))
 
-    def _failed_twice(self, c: Cup):
+    def _failed_twice(self, c: Cup, n_seen: int):
+        """Skip a cup after two failures with the same number of cups on the table. Once
+        another cup has been stacked (fewer cups seen), it is tried again: a cup blocked by
+        its neighbors often becomes reachable when they are gone."""
         xy = np3(c.footprint_center)[:2]
-        return sum(np.linalg.norm(xy - f) < 0.03 for f in self.failed_xy) >= 2
+        return sum(np.linalg.norm(xy - f) < 0.03 and n == n_seen
+                   for f, n in self.failed_xy) >= 2
 
     # ------------------------------------------------------------------ dry run / RViz
     def _dry_run(self, targets, cups):

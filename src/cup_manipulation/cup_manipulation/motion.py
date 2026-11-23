@@ -212,12 +212,15 @@ class Motion:
             pt.accelerations = [a / k ** 2 for a in pt.accelerations]
         return traj
 
-    def move_joints(self, target: JointState) -> bool:
-        traj = self.plan_to_joints(target)
-        if traj is None:
-            self.log.error('Joint-space planning failed')
-            return False
-        return self.execute(traj)
+    def move_joints(self, target: JointState, attempts: int = 3) -> bool:
+        # RRTConnect is randomized: a 5 s attempt that fails often succeeds right after.
+        for i in range(attempts):
+            traj = self.plan_to_joints(target)
+            if traj is not None:
+                return self.execute(traj)
+            self.log.warn(f'Joint-space planning attempt {i + 1}/{attempts} failed')
+        self.log.error('Joint-space planning failed')
+        return False
 
     def move_linear(self, poses, min_fraction=0.95, avoid_collisions=True) -> bool:
         traj, frac = self.cartesian(poses, avoid_collisions=avoid_collisions)

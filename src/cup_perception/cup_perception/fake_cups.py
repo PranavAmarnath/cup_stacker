@@ -4,10 +4,13 @@
 
 Publishes /cups from a synthetic scene run through the real detector (same message as
 cup_perception), and serves a fake /toggle_gripper. When the gripper closes, the cup nearest
-the fingertips is removed from the scene, as if it had been picked up, so multi-cup phases end.
+the fingertips goes with the gripper; when it opens, the cup is stacked (over the stack) or put
+back on the table in its new pose (upright if it was turned mouth-up), so recoveries are tested.
 
 scene: "default" (2 upright + 2 toppled) or "random:<n>:<seed>".
 """
+from dataclasses import replace
+
 import numpy as np
 import rclpy
 from rclpy.executors import ExternalShutdownException
@@ -19,7 +22,7 @@ from std_msgs.msg import Header
 from tf2_ros import Buffer, TransformException, TransformListener
 
 from cup_interfaces.msg import CupArray
-from cup_perception.cup_detector import DetectorParams, detect_cups
+from cup_perception.cup_detector import DetectorParams, detect_cups, UNKNOWN, UPRIGHT
 from cup_perception.perception_node import cups_to_msg
 from cup_perception.synthetic import make_scene
 
@@ -68,6 +71,9 @@ class FakeCups(Node):
         self.create_timer(0.5, self.publish)
 
         self.is_open = bool(dp('gripper_starts_open', True).value)
+        self.held = None
+        self.stack_xy = np.array([float(dp('stack_x', 0.45).value), float(dp('stack_y', 0.50).value)])
+        self.cup_height = float(dp('cup_height', [0.120]).value[0])
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
         if bool(dp('fake_gripper', True).value):
@@ -81,31 +87,68 @@ class FakeCups(Node):
         self.is_open = not self.is_open
         res.success, res.message = True, 'open' if self.is_open else 'closed'
         self.get_logger().info(f'Gripper {res.message}')
-        if not self.is_open:
-            self.remove_grasped()
+        if self.is_open:
+            self.put_back()
+        else:
+            self.take()
         return res
 
-    def remove_grasped(self):
+    def wrist(self):
         try:
             tf = self.tf_buffer.lookup_transform('base_link', 'wrist_3_link', Time())
         except TransformException as ex:
-            self.get_logger().warn(f'No TF to wrist_3_link, cannot tell which cup was taken: {ex}')
-            return
+            self.get_logger().warn(f'No TF to wrist_3_link: {ex}')
+            return None
         t, q = tf.transform.translation, tf.transform.rotation
-        tip = (np.array([t.x, t.y, t.z])
-               + self.gripper_length * R.from_quat([q.x, q.y, q.z, q.w]).apply([0, 0, 1]))
-        if not self.cups:
+        return np.array([t.x, t.y, t.z]), R.from_quat([q.x, q.y, q.z, q.w])
+
+    def take(self):
+        """Gripper closed: the cup nearest the fingertips goes with the gripper."""
+        w = self.wrist()
+        if w is None or not self.cups:
             return
+        tip = w[0] + self.gripper_length * w[1].apply([0, 0, 1])
         d = [np.linalg.norm(c.rim_center - tip) for c in self.cups]
         i = int(np.argmin(d))
         if d[i] < 0.08:                       # fingertip is within a rim radius or so
             c = self.cups.pop(i)
+            self.held = (c, *w)
             self.get_logger().info(f'Picked {c.state} cup at {np.round(c.rim_center, 3)} '
                                    f'(fingertip {d[i] * 1000:.0f} mm from rim center)')
         else:
             self.get_logger().warn(f'Gripper closed {d[i] * 1000:.0f} mm from the nearest rim '
                                    'center; no cup taken (the grasp would have missed)')
 
+    def put_back(self):
+        """Gripper opened: the held cup moved rigidly with the wrist. Over the stack it counts
+        as stacked; anywhere else it lands upright (mouth-up) or on its side."""
+        if self.held is None:
+            return
+        c, p0, r0 = self.held
+        self.held = None
+        w = self.wrist()
+        if w is None:
+            return
+        rel = w[1] * r0.inv()
+        rim = w[0] + rel.apply(c.rim_center - p0)
+        axis = rel.apply(c.axis)
+        if np.linalg.norm(rim[:2] - self.stack_xy) < 0.12:
+            self.get_logger().info('Released over the stack: stacked')
+            return
+        if axis[2] > 0.9:
+            new = replace(c, state=UPRIGHT, axis=np.array([0.0, 0.0, 1.0]),
+                          rim_center=np.array([rim[0], rim[1], self.table_z + self.cup_height]),
+                          length=self.cup_height, footprint_xy=rim[:2].copy(),
+                          footprint_radius=c.rim_radius + 0.005, confidence=0.9)
+        elif abs(axis[2]) < 0.4:
+            shift = rim[:2] - c.rim_center[:2]
+            new = replace(c, rim_center=np.array([rim[0], rim[1], c.rim_center[2]]),
+                          footprint_xy=c.footprint_xy + shift)
+        else:
+            new = replace(c, state=UNKNOWN, rim_center=rim, footprint_xy=rim[:2].copy())
+        self.cups.append(new)
+        self.get_logger().info(f'Released away from the stack: cup back on the table, '
+                               f'{new.state} at {np.round(new.rim_center, 3)}')
 
 def main(args=None):
     rclpy.init(args=args)

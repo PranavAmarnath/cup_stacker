@@ -34,7 +34,11 @@ The trapezoid idea works, but the 2D outline alone is weak: a slightly elongated
 
 **Stacking**: the held cup's rim goes to (stack xy, stack top + nest pitch). It is released ~1.5 cm early because the outer finger hangs right over the stack's rim; the taper centers it.
 
-**Task loop** (`stack_task.py`): scan pose → detect → farthest allowed cup → IK-check the whole pick and place *before moving* → execute (straight-line approach/lift/lower, joint-space carry) → back to scan pose → detect again. Re-detecting after every cup makes it closed-loop: knocked or missed cups get picked up on the next pass; a cup that fails twice is skipped. Other cups, the stack and the held cup are added to the MoveIt planning scene.
+**Task loop** (`stack_task.py`): scan pose → detect → farthest allowed cup → IK-check the whole pick and place *before moving* → execute (straight-line approach/lift/lower, joint-space carry) → back to scan pose → detect again. Re-detecting after every cup makes it closed-loop: knocked or missed cups get picked up on the next pass. Other cups (including skipped ones), the stack and the held cup are in the MoveIt planning scene.
+- **Blocked cups are retried later.** A cup is skipped after two failures *with the same cups on the table*; once another cup has been stacked it is tried again (toppled cups are often blocked by their neighbors until those are gone).
+- **Planning retries:** joint-space planning (randomized RRTConnect) gets 3 attempts.
+- **Safe set-down:** if a step fails while holding a cup, the cup is lowered to the table under where it is, in its current orientation, before the gripper opens (not dropped from carry height). A toppled cup that was already turned mouth-up lands upright and is picked as an upright cup on the next pass; otherwise it goes back on its side. If lowering onto the stack fails, it is released over the stack.
+- Rehearse a recovery with `-p test_fail_step:="to stack"` (any step name from the log); that step fails once on purpose.
 
 ## Phases (`phase:=<name>`)
 
