@@ -65,10 +65,13 @@ One terminal each, `source install/setup.bash` in each (driver steps are the sam
 ros2 launch ur_robot_driver ur_control.launch.py ur_type:=ur7e robot_ip:=<arm ip>
 # 2. lab comms (needed for joint states / gripper)
 ros2 run ur7e_utils enable_comms
-# 3. Freedrive the arm so the camera sees the whole workspace (this becomes the scan pose), then:
+# 3. Tuck the arm (camera looks straight down; also the default scan pose), then:
+ros2 run ur7e_utils tuck
 ros2 launch cup_manipulation bringup.launch.py phase:=3 table_z:=<this arm's TABLE_Z>
 ```
 `task:=false` runs only RealSense + perception + MoveIt (for tuning). In RViz set the fixed frame to `base_link` and add `/cup_markers`, `/grasp_plan`, `/grasp_wrist_poses` and the image `/cup_debug_image`.
+
+`/cup_debug_image` is **not** the live camera feed: it is the top-down height map built from the point cloud (2 Hz), with the detections drawn on it. The live color video is `/camera/camera/color/image_raw` (RViz Image display or `ros2 run rqt_image_view rqt_image_view`).
 
 ## First lab session checklist (do these before phase 1)
 

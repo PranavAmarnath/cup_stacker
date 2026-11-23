@@ -44,7 +44,10 @@
     velocity_scale: 0.2
     settle_time: 1.0              # wait after stopping before trusting /cups
     min_confidence: 0.3
-    scan_joints: [0.0]            # paste the 6 values printed at startup to reuse a scan pose
+    # Scan pose = the lab tuck pose (ros2 run ur7e_utils tuck), standard UR joint order
+    # [pan, shoulder_lift, elbow, wrist_1, wrist_2, wrist_3]. Camera looks straight down from
+    # ~0.59 m above the table. Set to [0.0] to use wherever the arm is when the task starts.
+    scan_joints: [4.7296, -1.8401, -1.4291, -1.4021, 1.5817, -3.1329]
 
     # Collision box for the camera mount on wrist_3_link (from Lab 5 obstacles.yaml)
     camera_box_size: [0.10, 0.08, 0.06]
