@@ -82,9 +82,11 @@ class StackTask(Node):
         self.stack_xy = np.array([float(dp('stack_x', 0.45).value),
                                   float(dp('stack_y', 0.35).value)])
         self.stack_count = int(dp('stack_initial_count', 1).value)
+        cam = [float(v) for v in dp('camera_xyz', [-0.025, 0.13, 0.0]).value]
         self.gripper_model = gg.GripperModel(
             length=float(dp('gripper_length', 0.09).value),
-            jaw_axis_angle_deg=float(dp('jaw_axis_angle_deg', 90.0).value))
+            jaw_axis_angle_deg=float(dp('jaw_axis_angle_deg', 90.0).value),
+            mount_dir=(cam[0], cam[1], 0.0))   # camera mount offset in wrist_3_link (Lab 5 TF)
         self.gripper_width = float(dp('gripper_width', 0.075).value)
         self.depth = float(dp('grasp_depth', 0.012).value)
         self.standoff = float(dp('pregrasp_standoff', 0.08).value)
@@ -233,7 +235,12 @@ class StackTask(Node):
         g_model = self.gripper_model
         seed = self.motion.joint_state()
 
-        for g in gg.grasp_candidates(cup, g_model, self.depth, self.standoff, obstacles):
+        cands = gg.grasp_candidates(cup, g_model, self.depth, self.standoff, obstacles)
+        if cup.state == 'toppled' and cands and cands[0].score < 0.5:
+            self.get_logger().warn(
+                'Camera mount cannot point up for this sideways grasp because the fingers do '
+                'not close along the axis the mount sticks out of. Check jaw_axis_angle_deg.')
+        for g in cands:
             p = PickPlacePlan()
             p.grasp = g
             pre = g.wrist_pose(g_model, fingertip=g.pregrasp)

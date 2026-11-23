@@ -78,3 +78,12 @@ def test_release_height_clears_stack_rim():
     finger_bottom = rel - 0.012
     assert finger_bottom >= top + 0.01 - 1e-12        # outer finger stays above the stack rim
     assert rel - (top + 0.013) < 0.03                 # and the drop stays small
+
+
+def test_toppled_grasp_puts_camera_mount_up():
+    # Lab 5 mount sticks out along wrist_3_link +y; fingers close along +y (jaw angle 90).
+    g_model = gg.GripperModel(length=0.09, jaw_axis_angle_deg=90.0, mount_dir=(-0.025, 0.13, 0))
+    for yaw in np.linspace(-np.pi, np.pi, 7):
+        cands = gg.grasp_candidates(toppled_cup(yaw), g_model)
+        assert len(cands) == 1
+        assert gg.mount_up(cands[0].rot, g_model) > 0.9

@@ -47,6 +47,7 @@ class GripperModel:
     jaw_axis_angle_deg: float = 90.0  # closing direction in the wrist_3_link xy plane, from +x.
                                       # 90 means fingers close along wrist_3_link +y. CHECK IT.
     open_width: float = 0.050       # Hand-E stroke
+    mount_dir: tuple = (0.0, 1.0, 0.0)  # side of wrist_3_link the camera mount sticks out of
 
 
 @dataclass
@@ -126,15 +127,24 @@ def grasp_candidates(cup: CupPose, gripper: GripperModel, depth: float = 0.012,
                 g.score = score
                 out.append(g)
     elif cup.state == 'toppled':
+        # The tool is horizontal, so roll the wrist to put the camera mount on top, away
+        # from the table. Of the two rolls (fingers are symmetric), keep the mount-up one.
         n_top = up_radial(cup.axis)
-        for flip in (False, True):
-            g = make_grasp(cup, n_top, gripper, depth, standoff, flip)
-            g.score = 0.0
-            out.append(g)
+        cands = [make_grasp(cup, n_top, gripper, depth, standoff, flip) for flip in (False, True)]
+        for g in cands:
+            g.score = mount_up(g.rot, gripper)
+        best = max(g.score for g in cands)
+        out = [g for g in cands if g.score >= best - 0.1]   # both kept only if neither is up
     else:
         return []
     out.sort(key=lambda g: -g.score)
     return out
+
+
+def mount_up(rot: R, gripper: GripperModel) -> float:
+    """How much the camera mount points up (1 = straight up, -1 = toward the table)."""
+    m = np.asarray(gripper.mount_dir, float)
+    return float(rot.apply(m / np.linalg.norm(m))[2])
 
 
 def rotate_approach_down(rot: R) -> R:
