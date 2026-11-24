@@ -22,8 +22,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('files', nargs='+')
     ap.add_argument('--table-z', type=float, default=-0.16)
-    ap.add_argument('--x', type=float, nargs=2, default=(-0.30, 0.30))
-    ap.add_argument('--y', type=float, nargs=2, default=(0.35, 0.85))
+    ap.add_argument('--x', type=float, nargs=2, default=(-0.20, 0.48))   # workspace + stack zone
+    ap.add_argument('--y', type=float, nargs=2, default=(0.56, 0.85))
     a = ap.parse_args()
     params = DetectorParams(table_z_prior=a.table_z, x_range=tuple(a.x), y_range=tuple(a.y))
     for fn in a.files:
