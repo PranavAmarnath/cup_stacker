@@ -32,6 +32,8 @@ The trapezoid idea works, but the 2D outline alone is weak: a slightly elongated
 - Upright: tool points down (Lab 5 orientation); the point on the wall is chosen away from neighboring cups and toward the robot.
 - Toppled: tool comes in sideways through the opening and pinches the left or right side of the wall (whichever side keeps the camera mount facing up; left/right for the lab gripper). After lifting, rotating the tool to point down leaves the cup hanging mouth-up, i.e. the same grasp as an upright cup, so stacking code is shared.
 
+**Stack**: found every scan as the tallest upright cup inside the stack zone; its center and measured top-rim height (→ cup count, checked after every placement) are used for placing. If the zone is empty, the first cup is set down upright at `stack_x/stack_y` and becomes the stack.
+
 **Stacking**: the held cup's rim goes to (stack xy, stack top + nest pitch). It is released early (≈ finger depth + 1 cm above the stack's rim, ~3 cm with the stock fingers) because the outer finger hangs right over the stack's lip; the taper centers it.
 
 **Task loop** (`stack_task.py`): scan pose → detect → next cup (all upright cups first, then toppled; farthest first within each) → IK-check the whole pick and place *before moving* → execute (straight-line approach/lift/lower, joint-space carry) → back to scan pose → detect again. Re-detecting after every cup makes it closed-loop: knocked or missed cups get picked up on the next pass. Other cups (including skipped ones), the stack and the held cup are in the MoveIt planning scene.
@@ -104,7 +106,7 @@ All go in `src/cup_manipulation/config/params.yaml`.
    - If perception reads higher by some amount $\Delta$: set `gripper_length` to $L$ and `perception_z_offset` to $-\Delta$.
 3. **jaw_axis_angle_deg.** Which `wrist_3_link` axis the fingers close along. Set to 0 (x): at tuck the fingers close left-right while the camera mount points toward you (`wrist_3_link` +y, per the Lab 5 TF and the UR7e kinematics). Confirm in phase 3 that the red jaw arrow in RViz is radial on the rim. Toppled cups are then pinched on the left or right rim so the mount faces up.
 4. **Cup dimensions and nest_pitch.** Done (calipers): rim 97.5 mm across the lip, base 63.3 mm, height 120 mm, nest pitch 6.5 mm, lip 3.5 × 3.8 mm. Re-measure if you change cups.
-5. **Stack location.** Put the first cup outside the workspace box, read its xy from `/cups` (or the markers), set `stack_x/stack_y`. Make sure it's reachable.
+5. **Camera view and stack zone.** The workspace and stack zone in `params.yaml` are fitted to an *estimated* camera view from the tuck pose (y ≥ 0.56). In `task:=false`, check in RViz / `/cup_debug_image` that the whole workspace and the stack zone are visible; adjust the boxes if not. Tape a mark at about (0.40, 0.66) and keep that area clear. The stack is found in the point cloud every scan (position, height, cup count), so it can start empty (the first cup is set down at `stack_x/stack_y` and starts it) or with any number of starter cups anywhere in the zone.
 6. **Record clouds for home.** `ros2 launch cup_manipulation bringup.launch.py task:=false dump_dir:=$HOME/cup_clouds`, then arrange cups in many layouts (upright, toppled in all directions, close together but not touching). Copy the `.npy` files out and tune perception at home with `tools/run_on_npy.py`.
 7. **Fingers.** The stock Hand-E fingers jog inward partway down. Measure (a) the length of the straight lower section, from the tip to where the jog starts → `finger_pad_height`, and (b) how far that section's inner face sits inward of the upper section's (the jog). If (b) ≥ ~5 mm the upper finger clears the 3.5 mm lip and no printed fingertips are needed. The log line `Grasp: finger ends … below the rim` shows the resulting depth.
 8. **Gripper stroke.** Measure the fully open finger gap and set `gripper_stroke` (the robot usage guide says 31 mm, the Hand-E spec says 50 mm).
@@ -157,7 +159,6 @@ The synthetic clouds are idealized (no shadows, perfect overhead view, no reflec
 - **Upright cup grasp is the core risk.** A 16 oz Solo cup wall is thin and flexible; check that the Hand-E's closing force doesn't crush it and that the cup doesn't swing off when carried.
 - **Toppled grasp** needs the camera mount to clear the table with the tool horizontal. The planner tries both wrist rolls and MoveIt rejects the one that hits the table. If neither works, lower `grasp_depth` or tilt the approach.
 - **Camera view:** cups near the edge of the image are seen at a steep angle, which can hide the inside of an upright cup. Keep cups in the middle of the view, or add a second scan pose.
-- **Stack height is counted, not measured.** If a placement fails silently the count drifts. Phase 5 stretch: measure the stack top from the cloud.
 
 ## Reused from the labs
 

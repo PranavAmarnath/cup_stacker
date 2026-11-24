@@ -149,6 +149,14 @@ class FakeCups(Node):
                 s = self.cups[st[0]]
                 self.cups[st[0]] = replace(s, rim_center=s.rim_center + [0, 0, self.pitch],
                                            length=s.length + self.pitch)
+            else:                                   # no stack yet: this cup starts it
+                self.stack_xy = rim[:2].copy()
+                self.cups.append(replace(
+                    c, state=UPRIGHT, axis=np.array([0.0, 0.0, 1.0]),
+                    rim_center=np.array([rim[0], rim[1], self.table_z + self.cup_height]),
+                    length=self.cup_height, footprint_xy=rim[:2].copy(),
+                    footprint_radius=c.rim_radius + 0.005, confidence=0.9))
+                self.get_logger().info(f'New stack started at {np.round(rim[:2], 3)}')
             self.get_logger().info(f'Released over the stack: stacked (cup center {err:.1f} mm '
                                    f'from the stack axis, cup axis tilt '
                                    f'{np.degrees(np.arccos(np.clip(axis[2], -1, 1))):.1f} deg)')

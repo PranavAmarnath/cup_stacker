@@ -101,7 +101,8 @@ class StackTask(Node):
                            float(dp('stack_zone_y_max', 0.80).value))
         self.stack_xy = np.array([float(dp('stack_x', 0.40).value),
                                   float(dp('stack_y', 0.66).value)])
-        self.stack_count = int(dp('stack_initial_count', 1).value)
+        # 0 = no starter cups: if no stack is seen, the first cup starts one at stack_x/stack_y.
+        self.stack_count = int(dp('stack_initial_count', 0).value)
         self.stack_top = None          # measured top rim z (None = not seen yet)
         self.stack_id = None           # the Cup message seen as the stack this scan
         cam = [float(v) for v in dp('camera_xyz', [-0.025, 0.13, 0.0]).value]
@@ -308,9 +309,14 @@ class StackTask(Node):
     def plan(self, target: Cup, others):
         cup = self._cup_pose(target)
         obstacles = [(o[0], o[1]) for o in map(self._obstacle, others)]
-        stack_top = (self.stack_top if self.stack_top is not None else
-                     gg.stack_rim_z(self.table_z, self.cup_height, self.stack_count, self.pitch))
+        if self.stack_top is not None:
+            stack_top = self.stack_top
+        elif self.stack_count > 0:
+            stack_top = gg.stack_rim_z(self.table_z, self.cup_height, self.stack_count, self.pitch)
+        else:
+            stack_top = None                      # no stack yet: this cup starts it
         self.scene.set_cups(self.table_z, [self._obstacle(c) for c in others],
+                            None if stack_top is None else
                             (self.stack_xy, self.cup_rim_r + 0.005, stack_top - self.table_z))
         g_model = self.gripper_model
         seed = self.motion.joint_state()
@@ -418,7 +424,11 @@ class StackTask(Node):
                  and self._in_zone(np3(c.footprint_center), self.stack_zone)]
         if not cands:
             self.stack_id = None
-            if self.stack_top is None:
+            if self.stack_top is None and self.stack_count == 0:
+                self.get_logger().info(
+                    f'No stack in the stack zone: the first cup starts a new stack at '
+                    f'{np.round(self.stack_xy, 3)} (stack_x/stack_y).', throttle_duration_sec=30.0)
+            elif self.stack_top is None:
                 self.get_logger().warn(
                     f'No stack seen in the stack zone {self.stack_zone}; using stack_x/stack_y '
                     f'{np.round(self.stack_xy, 3)} with {self.stack_count} cup(s). Put the starter '
@@ -448,8 +458,12 @@ class StackTask(Node):
 
     def _plan_place(self, p: PickPlacePlan, g: gg.Grasp, rot_hold: R, stack_top, seed,
                     attached=()):
-        rel_z = gg.release_rim_z(stack_top, self.pitch, self.depth, self.release_clearance)
-        above_z = max(rel_z, stack_top + self.cup_height + 0.03)
+        if stack_top is None:     # first cup: set it down upright on the table (1 cm drop)
+            rel_z = self.table_z + self.cup_height + self.release_clearance
+            above_z = rel_z + 0.05
+        else:
+            rel_z = gg.release_rim_z(stack_top, self.pitch, self.depth, self.release_clearance)
+            above_z = max(rel_z, stack_top + self.cup_height + 0.03)
         # The held cup keeps its orientation; we may spin the wrist about z to reach the stack.
         for yaw in (0.0, np.pi / 2, -np.pi / 2, np.pi):
             rot = R.from_euler('z', yaw) * rot_hold
