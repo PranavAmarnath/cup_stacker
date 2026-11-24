@@ -8,7 +8,9 @@
     # if it is more than 1.5 cm from this value; override per arm with table_z:=... on launch.
     table_z: -0.16
 
-    # Camera mount (Lab 5 static transform wrist_3_link -> camera_depth_optical_frame)
+    # Camera mount (Lab 5 static transform wrist_3_link -> camera_depth_optical_frame; Lab 7
+    # uses the same numbers for camera_color_optical_frame, ~15 mm away, so x may be off by up
+    # to ~1.5 cm: README checklist item 2, sideways check)
     camera_xyz: [-0.025, 0.13, 0.0]
     camera_rpy: [0.0, 0.0, 0.0]
 
@@ -84,7 +86,8 @@
     trajectory_controller: scaled_joint_trajectory_controller   # joint_trajectory_controller in sim
     settle_time: 1.0              # wait after stopping before trusting /cups
     min_confidence: 0.3
-    # Scan pose = the lab tuck pose (ros2 run ur7e_utils tuck), standard UR joint order
+    # Scan pose = the lab tuck pose (ros2 run ur7e_utils tuck; same values as tuck_position in
+    # the Lab 3 starter validate_trajectory.py, which lists the joints in another order), standard UR joint order
     # [pan, shoulder_lift, elbow, wrist_1, wrist_2, wrist_3]. Camera looks straight down from
     # ~0.59 m above the table. Set to [0.0] to use wherever the arm is when the task starts.
     scan_joints: [4.7296, -1.8401, -1.4291, -1.4021, 1.5817, -3.1329]
