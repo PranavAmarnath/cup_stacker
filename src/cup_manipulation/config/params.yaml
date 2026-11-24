@@ -24,17 +24,18 @@
     workspace_x_max: 0.27
     workspace_y_min: 0.56
     workspace_y_max: 0.85
-    # The stack is found in the point cloud inside this zone every scan (position, height, cup
-    # count), so start it anywhere in the zone with any number of cups. Tape a mark at ~(0.40, 0.66).
+    # Stack: by default the robot starts it on the empty table at stack_x/stack_y (tape a mark
+    # there, keep it clear) and counts its height. Cups inside the stack zone are never picked.
+    # detect_stack: true finds it in the point cloud instead (position, height, cup count each
+    # scan; any starter cups anywhere in the zone). Off for now to keep things simple.
+    detect_stack: false
     stack_zone_x_min: 0.32
     stack_zone_x_max: 0.48
     stack_zone_y_min: 0.56
     stack_zone_y_max: 0.80
-    # If no stack is seen in the zone, the first cup is set down upright here and starts one
-    # (detected from then on). Starter cups are optional.
-    stack_x: 0.40
+    stack_x: 0.40                 # where the first cup is set down (28 cm left of the gripper at tuck)
     stack_y: 0.66
-    stack_initial_count: 0        # 0 = nothing there unless seen; N = assume N unseen cups here
+    stack_initial_count: 0        # 0 = start empty; N = N cups already there
 
     # ---- Cups (MEASURE) -----------------------------------------------------------
     # Parallel lists, one entry per cup type. Measured with calipers (16 oz Solo):

@@ -93,8 +93,10 @@ class StackTask(Node):
         self.cup_height = float(dp('cup_height', [0.120]).value[0])
         self.cup_rim_r = float(dp('cup_rim_radius', [0.04875]).value[0])
         self.pitch = float(dp('nest_pitch', 0.0065).value)
-        # The stack is found in the point cloud inside the stack zone every scan (position and
-        # height). stack_x/stack_y/stack_initial_count are only the fallback if it is not seen.
+        # detect_stack false (default, simplest): the stack is started empty at stack_x/stack_y
+        # and its height is counted. true: it is found in the point cloud inside the stack zone
+        # every scan (position, height, cup count); stack_x/stack_y are then only the fallback.
+        self.detect_stack = bool(dp('detect_stack', False).value)
         self.stack_zone = (float(dp('stack_zone_x_min', 0.32).value),
                            float(dp('stack_zone_x_max', 0.48).value),
                            float(dp('stack_zone_y_min', 0.56).value),
@@ -174,7 +176,8 @@ class StackTask(Node):
 
         self.get_logger().info(
             f'Phase {phase}: allowed={allowed}, max_cups={max_cups or "all"}, '
-            f'dry_run={dry_run}, stack at {self.stack_xy} with {self.stack_count} cup(s)')
+            f'dry_run={dry_run}, stack at {self.stack_xy} with {self.stack_count} cup(s) '
+            f'({"found in the point cloud each scan" if self.detect_stack else "counted; detection off"})')
 
     # ------------------------------------------------------------------ perception
     def _on_cups(self, msg):
@@ -225,7 +228,8 @@ class StackTask(Node):
                                         self.gripper_width, self.camera_box, self.obstacles)
                 table_set = True
 
-            self._update_stack(arr, expect_one_more=just_stacked)
+            if self.detect_stack:
+                self._update_stack(arr, expect_one_more=just_stacked)
             just_stacked = False
             on_table = [c for c in arr.cups if c is not self.stack_id
                         and not self._in_zone(np3(c.footprint_center), self.stack_zone)]

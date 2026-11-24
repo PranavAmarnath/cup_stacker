@@ -13,7 +13,7 @@ tools/                 offline scripts (synthetic scenes, clouds saved in the la
 ## How it works
 
 - **Perception:** cloud → `base_link` → top-down height map → one blob per cup. Round = upright; trapezoid = toppled (the wider, taller end is the opening); anything else = unknown, never picked. The table height is measured every frame.
-- **Stack:** found every scan as the tallest upright cup in the stack zone (position, height → cup count, checked after each placement). If the zone is empty, the first cup is set down at `stack_x/stack_y` and starts it.
+- **Stack:** the first cup is set down upright at `stack_x/stack_y` (start with the spot empty) and the rest nest on it; the height is counted. `detect_stack: true` finds an existing stack in the point cloud instead (off for now).
 - **Grasp:** pinch the cup's **wall** just below the rolled lip, one finger inside and one outside. The stock fingers' 20 mm straight tip grips; their jog keeps the upper finger off the lip. Upright cups: top-down, on the side away from neighbors. Toppled cups: in through the opening, on the left/right side of the wall so the camera mount stays up.
 - **Toppled cups** (`toppled_mode: right_in_place`, default): lift, turn mouth-up, set down upright where it lay; the next pass stacks it as an upright cup. `right_and_stack` carries it straight to the stack instead.
 - **Task loop:** scan → pick the next cup (upright first, farthest first) → check the whole pick and place with IK *before moving* → execute → scan again. Every move is collision-checked (held cup included); blocked cups are retried after another cup is stacked; planning retries 3×; if a step fails while holding a cup, it is set down on the table instead of dropped.
@@ -31,9 +31,34 @@ tools/                 offline scripts (synthetic scenes, clouds saved in the la
 
 `dry_run:=true` turns any phase into planning only. `-p test_fail_step:="to stack"` makes that step fail once, to rehearse recovery.
 
+## Where to put things (relative to the gripper at tuck)
+
+After `ros2 run ur7e_utils tuck`, mark **G** = the spot on the table straight below the fingers.
+Directions are as seen standing at the workstation facing the robot (the camera mount points at you).
+
+| What | Where, from G | Robot coords (x, y) |
+|---|---|---|
+| Stack mark (tape; keep clear, robot starts the stack here) | **28 cm to your left**, 5 cm toward you | (0.40, 0.66) |
+| Upright cups | from 22 cm to your right to 15 cm to your left of G; from 5 cm behind G to 19 cm toward you | x −0.10…0.27, y 0.56…0.80 |
+| Toppled cups | **12–30 cm to your right**, from 5 cm behind G to 9 cm toward you; opening facing the robot (best), never toward the stack | x −0.18…0, y 0.56…0.70 |
+| Spacing | ≥ 15 cm between cup centers, ≥ 20 cm from the stack mark | |
+
+Everything must stay inside the camera's view (checklist step 4).
+
 ## Build and run (Cory 105)
 
-In every terminal, from the `cup_stacker` folder: `distrobox enter ros2`, then `source install/setup.bash`. Build with `colcon build` (again after any edit, including `params.yaml`). One per terminal:
+Every terminal, first:
+```bash
+distrobox enter ros2
+```
+```bash
+cd ~/ros_workspaces/cup_stacker && source install/setup.bash
+```
+Build (again after editing any file, including `params.yaml`):
+```bash
+colcon build && source install/setup.bash
+```
+Normal run, one command per terminal:
 ```bash
 ros2 run ur7e_utils enable_comms
 ```
@@ -43,26 +68,60 @@ ros2 run ur7e_utils tuck
 ```bash
 ros2 launch cup_manipulation bringup.launch.py phase:=plan_only
 ```
-Launch args: `table_z:=-0.158` (this arm's TABLE_Z), `task:=false` (camera + perception + MoveIt only), `dump_dir:=$HOME/cup_clouds` (save clouds). With `task:=false`, run phases separately:
+`bringup.launch.py` starts the camera, perception, MoveIt + RViz and the task. Options: `phase:=…` (which phase), `task:=false` (start everything **except** the task, so the arm never moves: used for checking and calibrating), `dump_dir:=$HOME/cup_clouds` (save the point cloud to that folder every 2 s), `table_z:=-0.158` (override TABLE_Z). With `task:=false` running, start the task by itself in another terminal (`P` is the config file):
 ```bash
-ros2 run cup_manipulation stack_task --ros-args --params-file $(ros2 pkg prefix cup_manipulation)/share/cup_manipulation/config/params.yaml -p phase:=one_upright
+P=$(ros2 pkg prefix cup_manipulation)/share/cup_manipulation/config/params.yaml
 ```
-RViz: fixed frame `base_link`; add `/cup_markers`, `/grasp_plan`, `/grasp_wrist_poses`, image `/cup_debug_image` (the height map with detections, not the live video; that is `/camera/camera/color/image_raw`).
+```bash
+ros2 run cup_manipulation stack_task --ros-args --params-file $P -p phase:=plan_only
+```
+RViz: set Fixed Frame to `base_link`; Add → By topic: `/cup_markers`, `/grasp_plan`, `/camera/camera/depth/color/points`, image `/cup_debug_image` (top-down height map with detections).
 
-## First lab session checklist (`params.yaml`)
+## First lab session checklist
 
-1. **TABLE_Z:** run `task:=false`; perception logs the measured table height. Note it per arm.
-2. **Height and sideways calibration.** `gripper_length: 0.160` is Robotiq's spec. Lab 5's working 0.09 implies perception reads ~7 cm high, hence `perception_z_offset: -0.070`.
-   - Height: freedrive the fingertips onto the table, then `ros2 run tf2_ros tf2_echo base_link wrist_3_link`. The real table is $z_\text{wrist} - 0.160$. Set the offset to (real − perceived).
-   - Sideways: freedrive the fingertips to the middle of a detected upright cup's opening. Wrist xy should match its `/cups` center. If not, fix `camera_xyz` (Lab 5/7 disagree on the frame, so up to ~1.5 cm in x is plausible).
-3. **Tuck pose:** after `tuck`, `tf2_echo base_link wrist_3_link` ≈ (0.12, 0.61, 0.43), tool down.
-4. **Camera view:** with `task:=false`, check in RViz that the workspace (x −0.20…0.27, y 0.56…0.85) and stack zone (x 0.32…0.48, y 0.56…0.80) are inside the point cloud. These are estimates; fix the boxes if not. Tape a mark at ~(0.40, 0.66) for the stack.
-5. **Gripper:** confirm the jaw arrow in `plan_only` points straight across the wall; measure the open finger gap → `gripper_stroke` (31 vs 50 mm); open the gripper before starting (`/toggle_gripper` only toggles).
-6. **Obstacles:** compare Lab 5's computer box with the real computer in RViz (MotionPlanning → Scene Objects); fix `obstacle_boxes`. If it's right, it blocks the back of the workspace.
-7. **Camera TF:** `tf2_echo base_link camera_depth_optical_frame` must print (bringup sets the RealSense `publish_tf:=false` so `camera_tf` is its only parent).
-8. **Record clouds** (`dump_dir:=…`) in many layouts and tune perception at home with `tools/run_on_npy.py`.
+Setup for all steps: terminal 1 `enable_comms`, terminal 2 `tuck`, terminal 3:
+```bash
+ros2 launch cup_manipulation bringup.launch.py task:=false
+```
+Use terminal 4 for the commands below. After editing `src/cup_manipulation/config/params.yaml`, rebuild and restart terminal 3.
 
-Then run phases 3 → 1 → 2 → 4 → 5, slowly, hand on the E-stop.
+1. **Tuck pose.** Expect translation ≈ (0.12, 0.61, 0.43) and rotation ≈ quaternion (0, ±1, 0, 0) (tool down):
+   ```bash
+   ros2 run tf2_ros tf2_echo base_link wrist_3_link
+   ```
+2. **Camera TF.** Must print a transform (no errors):
+   ```bash
+   ros2 run tf2_ros tf2_echo base_link camera_depth_optical_frame
+   ```
+3. **TABLE_Z (perceived).** Note the number (≈ −0.16):
+   ```bash
+   ros2 topic echo /cups --field table_z --once
+   ```
+4. **Camera view.** Put one cup at each corner of the table in "Where to put things" and at the stack mark. In RViz each should get a marker, or count them with `ros2 topic echo /cups --once`. If a corner is missed, shrink `workspace_*` (or move the stack mark) in `params.yaml`.
+5. **Height calibration.** Freedrive (hold the arm, it's free while this runs; Ctrl+C to stop) until the fingertips just touch the table:
+   ```bash
+   ros2 run ur7e_utils freedrive
+   ```
+   ```bash
+   ros2 run tf2_ros tf2_echo base_link wrist_3_link
+   ```
+   Real table z = (wrist z) − 0.160. Set `perception_z_offset` = real table z − step 3's number (expected ≈ −0.07). Then `tuck` again.
+6. **Sideways calibration.** Place an upright cup under the camera, read its center (`rim_center` x, y):
+   ```bash
+   ros2 topic echo /cups --once
+   ```
+   Freedrive the fingertips (midpoint between them) to the middle of that cup's opening, then `tf2_echo base_link wrist_3_link` as above: wrist x, y should match within ~5 mm. If off consistently, add the difference to `camera_xyz` (x, y). Then `tuck`.
+7. **Gripper.** Open it (the service only toggles; run again to close), measure the finger gap with calipers → `gripper_stroke`; leave it **open**:
+   ```bash
+   ros2 service call /toggle_gripper std_srvs/srv/Trigger {}
+   ```
+8. **Plan check (arm doesn't move).** With cups placed, run `plan_only` (command above, with `P`). In RViz the red jaw arrows must point straight across the cup wall (not along it); the blue lines are the planned fingertip paths. In RViz's MotionPlanning panel → Scene Objects, compare the `computer` box with the real computer; fix `obstacle_boxes` if needed.
+9. **Record clouds for home.** Restart terminal 3 with recording on, move cups into different layouts (wait ~5 s each), Ctrl+C when done. Each file is a few MB; tune perception at home with `tools/run_on_npy.py`:
+   ```bash
+   ros2 launch cup_manipulation bringup.launch.py task:=false dump_dir:=$HOME/cup_clouds
+   ```
+
+Then run phases, slowly, hand on the E-stop: `-p phase:=one_upright` → `all_upright` → `one_toppled` → `all_cups`.
 
 ## Test without the robot
 
@@ -79,7 +138,7 @@ ros2 run cup_perception fake_cups --ros-args --params-file $(ros2 pkg prefix cup
 ```bash
 ros2 run cup_manipulation stack_task --ros-args --params-file $(ros2 pkg prefix cup_manipulation)/share/cup_manipulation/config/params.yaml -p phase:=all_cups -p trajectory_controller:=joint_trajectory_controller -p perception_z_offset:=0.0
 ```
-Verified on ur_robot_driver 2.16 / MoveIt 2.5.10 (some versions use `use_mock_hardware:=true`). `fake_cups` options: `scene:=default|random:<n>:<seed>`, `fake_stack_count:=0` (empty stack zone). It checks planning and reachability, not grasp physics.
+Verified on ur_robot_driver 2.16 / MoveIt 2.5.10 (some versions use `use_mock_hardware:=true`). `fake_cups` options: `scene:=default|random:<n>:<seed>`, `fake_stack_count:=N` (N starter cups, for `detect_stack: true`). It checks planning and reachability, not grasp physics.
 
 ## Offline (no robot)
 
