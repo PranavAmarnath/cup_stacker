@@ -87,13 +87,18 @@ def top_down_visible(points: np.ndarray, cell: float = 0.0015) -> np.ndarray:
 
 
 def make_scene(cups, table_z=-0.16, x_range=(-0.30, 0.30), y_range=(0.35, 0.85),
-               noise=0.0015, seed=0, spec: CupSpec = SOLO_16OZ):
-    """cups: list of (state, (x, y), yaw). Returns an (N, 3) point cloud in base_link."""
+               noise=0.0015, seed=0, spec: CupSpec = SOLO_16OZ, pitch: float = 0.0065):
+    """cups: list of (state, (x, y), yaw), or ('stack', (x, y), n) for n nested upright cups.
+    Returns an (N, 3) point cloud in base_link."""
     rng = np.random.default_rng(seed)
     parts = [table_points((x_range[0] - 0.05, x_range[1] + 0.05),
                           (y_range[0] - 0.05, y_range[1] + 0.05), table_z)]
     for state, xy, yaw in cups:
-        parts.append(place_cup(spec, state, xy, yaw, table_z))
+        if state == 'stack':
+            for k in range(int(yaw)):              # nested cups, each one pitch higher
+                parts.append(place_cup(spec, 'upright', xy, 0.0, table_z + k * pitch))
+        else:
+            parts.append(place_cup(spec, state, xy, yaw, table_z))
     pts = top_down_visible(np.vstack(parts))
     pts = pts + rng.normal(0, noise, pts.shape)
     # a bit of clutter below/above the table band (cables, floor reflections)

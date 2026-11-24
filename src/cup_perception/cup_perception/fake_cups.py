@@ -23,17 +23,18 @@ from tf2_ros import Buffer, TransformException, TransformListener
 
 from cup_interfaces.msg import CupArray
 from cup_perception.cup_detector import DetectorParams, detect_cups, UNKNOWN, UPRIGHT
-from cup_perception.perception_node import cups_to_msg
+from cup_perception.perception_node import cups_to_msg, view_box
 from cup_perception.synthetic import make_scene
 
-DEFAULT = [('upright', (-0.15, 0.48), 0.0), ('upright', (0.12, 0.72), 0.0),
-           ('toppled', (0.12, 0.48), 0.8), ('toppled', (-0.12, 0.72), 2.6)]
+# 2 upright + 2 toppled inside the camera's view at the scan pose (see params.yaml workspace).
+DEFAULT = [('upright', (0.12, 0.64), 0.0), ('upright', (0.16, 0.79), 0.0),
+           ('toppled', (-0.12, 0.64), -1.35), ('toppled', (-0.08, 0.79), 3.1)]
 
 
 def random_scene(n, seed, x_range, y_range):
     rng = np.random.default_rng(seed)
-    lo = [x_range[0] + 0.08, y_range[0] + 0.08]
-    hi = [x_range[1] - 0.08, y_range[1] - 0.08]
+    lo = [x_range[0] + 0.05, y_range[0] + 0.05]
+    hi = [x_range[1] - 0.05, y_range[1] - 0.05]
     cups = []
     for _ in range(1000):
         if len(cups) == n:
@@ -50,8 +51,14 @@ class FakeCups(Node):
         super().__init__('fake_cups')
         dp = self.declare_parameter
         table_z = float(dp('table_z', -0.16).value)
-        xr = (float(dp('workspace_x_min', -0.30).value), float(dp('workspace_x_max', 0.30).value))
-        yr = (float(dp('workspace_y_min', 0.35).value), float(dp('workspace_y_max', 0.85).value))
+        xr = (float(dp('workspace_x_min', -0.20).value), float(dp('workspace_x_max', 0.27).value))
+        yr = (float(dp('workspace_y_min', 0.56).value), float(dp('workspace_y_max', 0.85).value))
+        view_x, view_y = view_box(dp)
+        # The "real" stack, deliberately not at stack_x/stack_y, so the task has to find it.
+        self.stack_xy = np.array([float(dp('fake_stack_x', 0.41).value),
+                                  float(dp('fake_stack_y', 0.64).value)])
+        n_stack = int(dp('fake_stack_count', 2).value)
+        self.pitch = float(dp('nest_pitch', 0.0065).value)
         self.gripper_length = float(dp('gripper_length', 0.160).value)
         scene_arg = str(dp('scene', 'default').value)
 
@@ -60,11 +67,14 @@ class FakeCups(Node):
             scene = random_scene(int(n), int(seed), xr, yr)
         else:
             scene = DEFAULT
-        pts = make_scene(scene, table_z=table_z, x_range=xr, y_range=yr)
+        stack = [('stack', tuple(self.stack_xy), n_stack)] if n_stack > 0 else []
+        pts = make_scene(scene + stack, table_z=table_z, x_range=view_x, y_range=view_y,
+                         pitch=self.pitch)
         self.cups, self.table_z, _ = detect_cups(
-            pts, DetectorParams(table_z_prior=table_z, x_range=xr, y_range=yr))
+            pts, DetectorParams(table_z_prior=table_z, x_range=view_x, y_range=view_y))
         self.get_logger().info(
-            f'Fake scene: {[(s, tuple(np.round(xy, 2))) for s, xy, _ in scene]} -> detected '
+            f'Fake scene: {[(s, tuple(np.round(xy, 2))) for s, xy, _ in scene]} + stack of '
+            f'{n_stack} at {tuple(np.round(self.stack_xy, 2))} -> detected '
             f'{[c.state for c in self.cups]}')
 
         self.pub = self.create_publisher(CupArray, '/cups', 1)
@@ -72,7 +82,6 @@ class FakeCups(Node):
 
         self.is_open = bool(dp('gripper_starts_open', True).value)
         self.held = None
-        self.stack_xy = np.array([float(dp('stack_x', 0.45).value), float(dp('stack_y', 0.50).value)])
         self.cup_height = float(dp('cup_height', [0.120]).value[0])
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
@@ -134,6 +143,12 @@ class FakeCups(Node):
         axis = rel.apply(c.axis)
         if np.linalg.norm(rim[:2] - self.stack_xy) < 0.12:
             err = np.linalg.norm(rim[:2] - self.stack_xy) * 1000
+            st = [i for i, s in enumerate(self.cups)
+                  if np.linalg.norm(s.footprint_xy - self.stack_xy) < 0.03]
+            if st:                                  # the stack grows by one nest pitch
+                s = self.cups[st[0]]
+                self.cups[st[0]] = replace(s, rim_center=s.rim_center + [0, 0, self.pitch],
+                                           length=s.length + self.pitch)
             self.get_logger().info(f'Released over the stack: stacked (cup center {err:.1f} mm '
                                    f'from the stack axis, cup axis tilt '
                                    f'{np.degrees(np.arccos(np.clip(axis[2], -1, 1))):.1f} deg)')

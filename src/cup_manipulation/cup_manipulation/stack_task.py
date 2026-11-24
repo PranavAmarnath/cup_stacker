@@ -93,9 +93,17 @@ class StackTask(Node):
         self.cup_height = float(dp('cup_height', [0.120]).value[0])
         self.cup_rim_r = float(dp('cup_rim_radius', [0.04875]).value[0])
         self.pitch = float(dp('nest_pitch', 0.0065).value)
-        self.stack_xy = np.array([float(dp('stack_x', 0.45).value),
-                                  float(dp('stack_y', 0.35).value)])
+        # The stack is found in the point cloud inside the stack zone every scan (position and
+        # height). stack_x/stack_y/stack_initial_count are only the fallback if it is not seen.
+        self.stack_zone = (float(dp('stack_zone_x_min', 0.32).value),
+                           float(dp('stack_zone_x_max', 0.48).value),
+                           float(dp('stack_zone_y_min', 0.56).value),
+                           float(dp('stack_zone_y_max', 0.80).value))
+        self.stack_xy = np.array([float(dp('stack_x', 0.40).value),
+                                  float(dp('stack_y', 0.66).value)])
         self.stack_count = int(dp('stack_initial_count', 1).value)
+        self.stack_top = None          # measured top rim z (None = not seen yet)
+        self.stack_id = None           # the Cup message seen as the stack this scan
         cam = [float(v) for v in dp('camera_xyz', [-0.025, 0.13, 0.0]).value]
         self.gripper_model = gg.GripperModel(
             length=float(dp('gripper_length', 0.160).value),
@@ -127,8 +135,8 @@ class StackTask(Node):
         self.toppled_mode = str(dp('toppled_mode', 'right_in_place').value)
         if self.toppled_mode not in ('right_in_place', 'right_and_stack'):
             raise ValueError('toppled_mode must be right_in_place or right_and_stack')
-        self.ws = (float(dp('workspace_x_min', -0.30).value), float(dp('workspace_x_max', 0.30).value),
-                   float(dp('workspace_y_min', 0.35).value), float(dp('workspace_y_max', 0.85).value))
+        self.ws = (float(dp('workspace_x_min', -0.20).value), float(dp('workspace_x_max', 0.27).value),
+                   float(dp('workspace_y_min', 0.56).value), float(dp('workspace_y_max', 0.85).value))
         self.righted_xy = []
         self.settle = float(dp('settle_time', 1.0).value)
         self.scan_joints = list(dp('scan_joints', [0.0]).value)
@@ -202,7 +210,7 @@ class StackTask(Node):
         if not self.dry_run:
             self.gripper.open()
 
-        picked, righted, table_set = 0, 0, False
+        picked, righted, table_set, just_stacked = 0, 0, False, False
         while rclpy.ok():
             if (picked > 0 or righted > 0) and not self.dry_run:
                 m.move_joints(scan)
@@ -216,14 +224,18 @@ class StackTask(Node):
                                         self.gripper_width, self.camera_box, self.obstacles)
                 table_set = True
 
-            n_seen = len(arr.cups)
-            cups = [c for c in arr.cups if c.confidence >= self.min_conf
+            self._update_stack(arr, expect_one_more=just_stacked)
+            just_stacked = False
+            on_table = [c for c in arr.cups if c is not self.stack_id
+                        and not self._in_zone(np3(c.footprint_center), self.stack_zone)]
+            n_seen = len(on_table)
+            cups = [c for c in on_table if c.confidence >= self.min_conf
                     and np.linalg.norm(np3(c.footprint_center)[:2] - self.stack_xy) > 0.12
                     and not self._failed_twice(c, n_seen)]
             targets = [c for c in cups if STATE_NAMES[c.state] in self.allowed
                        or (c.state == Cup.UPRIGHT and self._was_righted(c))]
             self.get_logger().info(
-                f'Saw {len(arr.cups)} cups ({", ".join(STATE_NAMES[c.state] for c in arr.cups)}); '
+                f'Saw {n_seen} cups ({", ".join(STATE_NAMES[c.state] for c in on_table)}); '
                 f'{len(targets)} to pick. Table z {arr.table_z:.3f}')
             if not targets:
                 self.get_logger().info('Nothing left to pick. Done.')
@@ -237,7 +249,7 @@ class StackTask(Node):
             target = max(targets, key=lambda c: (c.state == Cup.UPRIGHT,
                                                  np.linalg.norm(np3(c.footprint_center)[:2])))
             # Every other cup is an obstacle, including ones we are skipping for now.
-            others = [c for c in arr.cups if c is not target]
+            others = [c for c in on_table if c is not target]
             plan = self.plan(target, others)
             if plan is None:
                 self._mark_failed(target, n_seen)
@@ -252,6 +264,9 @@ class StackTask(Node):
                         'it will be stacked as an upright cup.')
                     continue
                 self.stack_count += 1
+                if self.stack_top is not None:
+                    self.stack_top += self.pitch
+                just_stacked = True
                 picked += 1
                 self.get_logger().info(f'Stacked cup {picked}. Stack now {self.stack_count}.')
             else:
@@ -293,7 +308,8 @@ class StackTask(Node):
     def plan(self, target: Cup, others):
         cup = self._cup_pose(target)
         obstacles = [(o[0], o[1]) for o in map(self._obstacle, others)]
-        stack_top = gg.stack_rim_z(self.table_z, self.cup_height, self.stack_count, self.pitch)
+        stack_top = (self.stack_top if self.stack_top is not None else
+                     gg.stack_rim_z(self.table_z, self.cup_height, self.stack_count, self.pitch))
         self.scene.set_cups(self.table_z, [self._obstacle(c) for c in others],
                             (self.stack_xy, self.cup_rim_r + 0.005, stack_top - self.table_z))
         g_model = self.gripper_model
@@ -373,7 +389,8 @@ class StackTask(Node):
         x0, x1, y0, y1 = self.ws
         if not (x0 + r <= x <= x1 - r and y0 + r <= y <= y1 - r):
             return 'set-down outside camera workspace'
-        if np.linalg.norm(rim[:2] - self.stack_xy) < 0.12 + r:
+        if (np.linalg.norm(rim[:2] - self.stack_xy) < 0.12 + r
+                or self._in_zone(rim, self.stack_zone, margin=r)):
             return 'set-down too close to the stack'
         f_down = gg.place_fingertip(g, rot_hold, [x, y, self.table_z + self.cup_height
                                                   + self.release_clearance])
@@ -388,6 +405,42 @@ class StackTask(Node):
                                       rot=rot_hold)
         p.fingertips = [f_down]
         return ''
+
+    @staticmethod
+    def _in_zone(p, zone, margin=0.0) -> bool:
+        x0, x1, y0, y1 = zone
+        return x0 - margin <= p[0] <= x1 + margin and y0 - margin <= p[1] <= y1 + margin
+
+    def _update_stack(self, arr: CupArray, expect_one_more: bool):
+        """Find the stack (tallest upright cup in the stack zone): its xy, its top rim height and
+        how many cups it holds. After a placement, check the count went up by one."""
+        cands = [c for c in arr.cups if c.state == Cup.UPRIGHT
+                 and self._in_zone(np3(c.footprint_center), self.stack_zone)]
+        if not cands:
+            self.stack_id = None
+            if self.stack_top is None:
+                self.get_logger().warn(
+                    f'No stack seen in the stack zone {self.stack_zone}; using stack_x/stack_y '
+                    f'{np.round(self.stack_xy, 3)} with {self.stack_count} cup(s). Put the starter '
+                    'cup(s) inside the zone, or fix the zone in params.yaml.',
+                    throttle_duration_sec=30.0)
+            else:
+                self.get_logger().warn('Stack not seen this scan; keeping the last measurement.')
+            return
+        if len(cands) > 1:
+            self.get_logger().warn(f'{len(cands)} upright cups in the stack zone; using the tallest.')
+        st = max(cands, key=lambda c: c.rim_center.z)
+        self.stack_id = st
+        top = st.rim_center.z + self.z_offset
+        n = gg.stack_count_from_rim(top, self.table_z, self.cup_height, self.pitch)
+        if expect_one_more and n != self.stack_count:
+            self.get_logger().warn(f'Placement check: stack has {n} cup(s), expected '
+                                   f'{self.stack_count}. Using the measured height.')
+        elif self.stack_top is None:
+            self.get_logger().info(f'Stack found at {np.round(np3(st.rim_center)[:2], 3)} with '
+                                   f'{n} cup(s) (top rim z {top:.3f}).')
+        self.stack_xy = np3(st.rim_center)[:2]
+        self.stack_count, self.stack_top = n, top
 
     def _was_righted(self, c: Cup) -> bool:
         xy = np3(c.footprint_center)[:2]

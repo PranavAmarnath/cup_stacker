@@ -13,14 +13,24 @@
     camera_rpy: [0.0, 0.0, 0.0]
 
     # ---- Workspace and stack ------------------------------------------------------
-    # Cups are scattered inside this box. Keep the stack OUTSIDE it.
-    workspace_x_min: -0.30
-    workspace_x_max: 0.30
-    workspace_y_min: 0.35
+    # What the camera sees from the scan (tuck) pose, estimated: camera ~0.59 m above the table
+    # at (0.15, 0.74), point cloud limited to the color camera's 69 x 42 deg, wide axis along x.
+    # Table level: x -0.26..0.55, y 0.51..0.96; at cup-top height (12 cm): x -0.18..0.47,
+    # y 0.56..0.92. CHECK in the first session (RViz point cloud / /cup_debug_image).
+    # Cups are scattered inside the workspace; the stack goes in the stack zone (keep them apart).
+    workspace_x_min: -0.20
+    workspace_x_max: 0.27
+    workspace_y_min: 0.56
     workspace_y_max: 0.85
-    stack_x: 0.45                 # MEASURE: put the first cup down, read its xy from /cups
-    stack_y: 0.50
-    stack_initial_count: 1        # cups already in the stack at start (>= 1)
+    # The stack is found in the point cloud inside this zone every scan (position, height, cup
+    # count), so start it anywhere in the zone with any number of cups. Tape a mark at ~(0.40, 0.66).
+    stack_zone_x_min: 0.32
+    stack_zone_x_max: 0.48
+    stack_zone_y_min: 0.56
+    stack_zone_y_max: 0.80
+    stack_x: 0.40                 # fallback only, if no stack is seen in the zone
+    stack_y: 0.66
+    stack_initial_count: 1        # fallback only
 
     # ---- Cups (MEASURE) -----------------------------------------------------------
     # Parallel lists, one entry per cup type. Measured with calipers (16 oz Solo):

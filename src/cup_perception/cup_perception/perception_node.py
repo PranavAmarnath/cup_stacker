@@ -34,6 +34,19 @@ from cup_perception.cup_detector import (CupSpec, DetectorParams, detect_cups, d
 STATE_TO_MSG = {UPRIGHT: Cup.UPRIGHT, TOPPLED: Cup.TOPPLED}
 
 
+def view_box(dp):
+    """Bounding box of the cup workspace and the stack zone (x_range, y_range), from params."""
+    v = {k: float(dp(k, d).value) for k, d in [
+        ('workspace_x_min', -0.20), ('workspace_x_max', 0.27),
+        ('workspace_y_min', 0.56), ('workspace_y_max', 0.85),
+        ('stack_zone_x_min', 0.32), ('stack_zone_x_max', 0.48),
+        ('stack_zone_y_min', 0.56), ('stack_zone_y_max', 0.80)]}
+    return ((min(v['workspace_x_min'], v['stack_zone_x_min']),
+             max(v['workspace_x_max'], v['stack_zone_x_max'])),
+            (min(v['workspace_y_min'], v['stack_zone_y_min']),
+             max(v['workspace_y_max'], v['stack_zone_y_max'])))
+
+
 def cups_to_msg(cups, table_z, header) -> CupArray:
     """Detector output -> CupArray (shared with tools/fake_cups.py)."""
     out = CupArray(header=header, table_z=float(table_z))
@@ -68,12 +81,12 @@ class CupPerception(Node):
         heights = list(dp('cup_height', [0.120]).value)
         specs = [CupSpec(n, r, b, h) for n, r, b, h in zip(names, rims, bases, heights)]
 
+        # Look at the cup workspace and the stack zone (the box around both).
+        xr, yr = view_box(dp)
         self.params = DetectorParams(
             table_z_prior=float(dp('table_z', -0.16).value),
-            x_range=(float(dp('workspace_x_min', -0.30).value),
-                     float(dp('workspace_x_max', 0.30).value)),
-            y_range=(float(dp('workspace_y_min', 0.35).value),
-                     float(dp('workspace_y_max', 0.85).value)),
+            x_range=xr,
+            y_range=yr,
             resolution=float(dp('resolution', 0.003).value),
             min_object_height=float(dp('min_object_height', 0.012).value),
             cup_specs=specs,

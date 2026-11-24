@@ -198,6 +198,11 @@ def place_fingertip(grasp: Grasp, rot_hold: R, target_rim_center) -> np.ndarray:
     return np.asarray(target_rim_center) - rot_hold.apply(grasp.cup_offset_tool)
 
 
+def stack_count_from_rim(rim_z: float, table_z: float, cup_height: float, pitch: float) -> int:
+    """Number of nested cups in a stack whose top rim is at rim_z (inverse of stack_rim_z)."""
+    return max(1, int(round((rim_z - table_z - cup_height) / pitch)) + 1)
+
+
 def stack_rim_z(table_z: float, cup_height: float, n_cups: int, pitch: float) -> float:
     """Rim height of the top cup of a stack of n_cups (n_cups >= 1)."""
     return table_z + cup_height + (n_cups - 1) * pitch

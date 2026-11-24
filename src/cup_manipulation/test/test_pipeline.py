@@ -44,3 +44,15 @@ def test_pinch_lands_on_rim_wall():
             axis_err.append(abs(e @ u))
     assert max(jaw_err) < 0.008, f'pinch off the wall by {max(jaw_err) * 1000:.1f} mm'
     assert max(axis_err) < 0.010, f'grasp depth off by {max(axis_err) * 1000:.1f} mm'
+
+
+def test_stack_is_detected_and_counted():
+    # A stack of n nested cups is seen as one upright cup; its rim height gives n back.
+    for n in (1, 2, 3, 5):
+        scene = [('stack', (0.40, 0.66), n), ('upright', (0.0, 0.65), 0)]
+        pts = make_scene(scene, table_z=TZ, x_range=(-0.2, 0.48), y_range=(0.56, 0.85), seed=n)
+        cups, tz, _ = detect_cups(pts, DetectorParams(x_range=(-0.2, 0.48), y_range=(0.56, 0.85)))
+        st = min(cups, key=lambda c: np.linalg.norm(c.footprint_xy - [0.40, 0.66]))
+        assert st.state == 'upright'
+        assert np.linalg.norm(st.rim_center[:2] - [0.40, 0.66]) < 0.005
+        assert gg.stack_count_from_rim(st.rim_center[2], tz, S.height, 0.0065) == n
