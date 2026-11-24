@@ -53,7 +53,7 @@ class FakeCups(Node):
         table_z = float(dp('table_z', -0.16).value)
         xr = (float(dp('workspace_x_min', -0.20).value), float(dp('workspace_x_max', 0.27).value))
         yr = (float(dp('workspace_y_min', 0.56).value), float(dp('workspace_y_max', 0.85).value))
-        view_x, view_y = view_box(dp)
+        view_x, view_y = view_box(self)
         # The "real" stack, deliberately not at stack_x/stack_y, so the task has to find it.
         self.stack_xy = np.array([float(dp('fake_stack_x', 0.41).value),
                                   float(dp('fake_stack_y', 0.64).value)])

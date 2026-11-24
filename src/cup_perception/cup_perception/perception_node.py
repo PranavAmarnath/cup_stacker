@@ -34,9 +34,14 @@ from cup_perception.cup_detector import (CupSpec, DetectorParams, detect_cups, d
 STATE_TO_MSG = {UPRIGHT: Cup.UPRIGHT, TOPPLED: Cup.TOPPLED}
 
 
-def view_box(dp):
-    """Bounding box of the cup workspace and the stack zone (x_range, y_range), from params."""
-    v = {k: float(dp(k, d).value) for k, d in [
+def view_box(node):
+    """Bounding box of the cup workspace and the stack zone (x_range, y_range), from params
+    (declared here if the node has not declared them already)."""
+    def get(k, d):
+        if node.has_parameter(k):
+            return node.get_parameter(k).value
+        return node.declare_parameter(k, d).value
+    v = {k: float(get(k, d)) for k, d in [
         ('workspace_x_min', -0.20), ('workspace_x_max', 0.27),
         ('workspace_y_min', 0.56), ('workspace_y_max', 0.85),
         ('stack_zone_x_min', 0.32), ('stack_zone_x_max', 0.48),
@@ -82,7 +87,7 @@ class CupPerception(Node):
         specs = [CupSpec(n, r, b, h) for n, r, b, h in zip(names, rims, bases, heights)]
 
         # Look at the cup workspace and the stack zone (the box around both).
-        xr, yr = view_box(dp)
+        xr, yr = view_box(self)
         self.params = DetectorParams(
             table_z_prior=float(dp('table_z', -0.16).value),
             x_range=xr,
