@@ -114,7 +114,7 @@
     # a lying cup gets called upright.
     toppled_min_confidence: 0.6
     # Blobs that are neither a clear upright nor a clear toppled cup (state 2) are reported as
-    # upright with confidence 0.5. Keep cups >= 15 cm apart and nothing else in the workspace:
+    # upright with confidence 0.85. Keep cups >= 15 cm apart and nothing else in the workspace:
     # two touching cups or a stray object would then be picked as one upright cup.
     unknown_as_upright: true
     dump_dir: ""                  # e.g. /home/<you>/cup_clouds to save clouds for offline work
