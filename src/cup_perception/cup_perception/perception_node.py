@@ -42,10 +42,10 @@ def view_box(node):
             return node.get_parameter(k).value
         return node.declare_parameter(k, d).value
     v = {k: float(get(k, d)) for k, d in [
-        ('workspace_x_min', -0.20), ('workspace_x_max', 0.27),
-        ('workspace_y_min', 0.56), ('workspace_y_max', 0.85),
-        ('stack_zone_x_min', 0.32), ('stack_zone_x_max', 0.48),
-        ('stack_zone_y_min', 0.56), ('stack_zone_y_max', 0.80)]}
+        ('workspace_x_min', -0.27), ('workspace_x_max', 0.30),
+        ('workspace_y_min', 0.45), ('workspace_y_max', 0.82),
+        ('stack_zone_x_min', 0.36), ('stack_zone_x_max', 0.56),
+        ('stack_zone_y_min', 0.45), ('stack_zone_y_max', 0.72)]}
     return ((min(v['workspace_x_min'], v['stack_zone_x_min']),
              max(v['workspace_x_max'], v['stack_zone_x_max'])),
             (min(v['workspace_y_min'], v['stack_zone_y_min']),

@@ -26,9 +26,9 @@ from cup_perception.cup_detector import DetectorParams, detect_cups, UNKNOWN, UP
 from cup_perception.perception_node import cups_to_msg, view_box
 from cup_perception.synthetic import make_scene
 
-# 2 upright + 2 toppled inside the camera's view at the scan pose (see params.yaml workspace).
-DEFAULT = [('upright', (0.12, 0.64), 0.0), ('upright', (0.16, 0.79), 0.0),
-           ('toppled', (-0.12, 0.64), -1.35), ('toppled', (-0.08, 0.79), 3.1)]
+# 2 upright + 2 toppled where the README says to put them (toppled: x < 0, near, facing the robot).
+DEFAULT = [('upright', (0.10, 0.62), 0.0), ('upright', (0.18, 0.75), 0.0),
+           ('toppled', (-0.12, 0.56), -1.36), ('toppled', (-0.17, 0.70), -1.33)]
 
 
 def random_scene(n, seed, x_range, y_range):
@@ -51,12 +51,12 @@ class FakeCups(Node):
         super().__init__('fake_cups')
         dp = self.declare_parameter
         table_z = float(dp('table_z', -0.16).value)
-        xr = (float(dp('workspace_x_min', -0.20).value), float(dp('workspace_x_max', 0.27).value))
-        yr = (float(dp('workspace_y_min', 0.56).value), float(dp('workspace_y_max', 0.85).value))
+        xr = (float(dp('workspace_x_min', -0.27).value), float(dp('workspace_x_max', 0.30).value))
+        yr = (float(dp('workspace_y_min', 0.45).value), float(dp('workspace_y_max', 0.82).value))
         view_x, view_y = view_box(self)
         # The "real" stack, deliberately not at stack_x/stack_y, so the task has to find it.
-        self.stack_xy = np.array([float(dp('fake_stack_x', 0.41).value),
-                                  float(dp('fake_stack_y', 0.64).value)])
+        self.stack_xy = np.array([float(dp('fake_stack_x', 0.46).value),
+                                  float(dp('fake_stack_y', 0.58).value)])
         n_stack = int(dp('fake_stack_count', 0).value)
         self.pitch = float(dp('nest_pitch', 0.0065).value)
         self.gripper_length = float(dp('gripper_length', 0.160).value)

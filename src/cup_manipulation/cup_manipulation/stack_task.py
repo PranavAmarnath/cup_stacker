@@ -7,6 +7,7 @@ Phases (the `phase` parameter, by name or number, matching the project plan):
   1  one_upright   one upright cup -> stack
   2  all_upright   all upright cups -> stack
   3  plan_only     detection + grasp planning only, nothing moves (check in RViz)
+     scan_pose     only move the arm to scan_joints, then exit (setup and calibration)
   4  one_toppled   one toppled cup: side pinch through the opening, rotate mouth-up, -> stack
   5  all_cups      everything: upright and toppled cups -> stack
   custom         use allowed_states / max_cups / dry_run as given
@@ -77,8 +78,9 @@ class StackTask(Node):
         phase = str(dp('phase', 'plan_only',
                        ParameterDescriptor(dynamic_typing=True)).value)
         phase = PHASE_NUMBERS.get(phase, phase)          # accept 1-5 too
-        if phase not in PHASES and phase != 'custom':
-            raise ValueError(f'Unknown phase "{phase}". Use one of {list(PHASES)} or custom.')
+        if phase not in PHASES and phase not in ('custom', 'scan_pose'):
+            raise ValueError(f'Unknown phase "{phase}". Use one of {list(PHASES)}, scan_pose '
+                             'or custom.')
         allowed = list(dp('allowed_states', ['upright']).value)
         max_cups = int(dp('max_cups', 1).value)
         dry_run = bool(dp('dry_run', False).value)
@@ -97,12 +99,12 @@ class StackTask(Node):
         # and its height is counted. true: it is found in the point cloud inside the stack zone
         # every scan (position, height, cup count); stack_x/stack_y are then only the fallback.
         self.detect_stack = bool(dp('detect_stack', False).value)
-        self.stack_zone = (float(dp('stack_zone_x_min', 0.32).value),
-                           float(dp('stack_zone_x_max', 0.48).value),
-                           float(dp('stack_zone_y_min', 0.56).value),
-                           float(dp('stack_zone_y_max', 0.80).value))
-        self.stack_xy = np.array([float(dp('stack_x', 0.40).value),
-                                  float(dp('stack_y', 0.66).value)])
+        self.stack_zone = (float(dp('stack_zone_x_min', 0.36).value),
+                           float(dp('stack_zone_x_max', 0.56).value),
+                           float(dp('stack_zone_y_min', 0.45).value),
+                           float(dp('stack_zone_y_max', 0.72).value))
+        self.stack_xy = np.array([float(dp('stack_x', 0.45).value),
+                                  float(dp('stack_y', 0.56).value)])
         # 0 = no starter cups: if no stack is seen, the first cup starts one at stack_x/stack_y.
         self.stack_count = int(dp('stack_initial_count', 0).value)
         self.stack_top = None          # measured top rim z (None = not seen yet)
@@ -138,8 +140,8 @@ class StackTask(Node):
         self.toppled_mode = str(dp('toppled_mode', 'right_in_place').value)
         if self.toppled_mode not in ('right_in_place', 'right_and_stack'):
             raise ValueError('toppled_mode must be right_in_place or right_and_stack')
-        self.ws = (float(dp('workspace_x_min', -0.20).value), float(dp('workspace_x_max', 0.27).value),
-                   float(dp('workspace_y_min', 0.56).value), float(dp('workspace_y_max', 0.85).value))
+        self.ws = (float(dp('workspace_x_min', -0.27).value), float(dp('workspace_x_max', 0.30).value),
+                   float(dp('workspace_y_min', 0.45).value), float(dp('workspace_y_max', 0.82).value))
         self.righted_xy = []
         self.settle = float(dp('settle_time', 1.0).value)
         self.scan_joints = list(dp('scan_joints', [0.0]).value)
@@ -208,6 +210,11 @@ class StackTask(Node):
         m = self.motion
         m.wait_for_servers()
         m.switch_to_trajectory_controller()
+        if self.phase == 'scan_pose':              # just move to scan_joints (for setup)
+            self.dry_run = False
+            self._scan_pose()
+            self.get_logger().info('At the scan pose.')
+            return
         scan = self._scan_pose()
         self.scene.setup_static(self.table_z, self.gripper_model.length, self.gripper_width,
                                 self.camera_box, self.obstacles)

@@ -15,26 +15,25 @@
     camera_rpy: [0.0, 0.0, 0.0]
 
     # ---- Workspace and stack ------------------------------------------------------
-    # What the camera sees from the scan (tuck) pose, estimated: camera ~0.59 m above the table
-    # at (0.15, 0.74), point cloud limited to the color camera's 69 x 42 deg, wide axis along x.
-    # Table level: x -0.26..0.55, y 0.51..0.96; at cup-top height (12 cm): x -0.18..0.47,
-    # y 0.56..0.92. CHECK in the first session (RViz point cloud / /cup_debug_image).
+    # What the camera sees from scan_joints (Baymax, 2026-11-30): camera 0.75 m above the table at
+    # (0.16, 0.69), pointing straight down; color FOV 69 x 42 deg. Table level: x -0.36..0.68,
+    # y 0.39..0.98; cup tops (12 cm): x -0.28..0.60, y 0.44..0.93. Boxes stay ~5 cm inside.
     # Cups are scattered inside the workspace; the stack goes in the stack zone (keep them apart).
-    workspace_x_min: -0.20
-    workspace_x_max: 0.27
-    workspace_y_min: 0.56
-    workspace_y_max: 0.85
+    workspace_x_min: -0.27
+    workspace_x_max: 0.30
+    workspace_y_min: 0.45
+    workspace_y_max: 0.82
     # Stack: by default the robot starts it on the empty table at stack_x/stack_y (tape a mark
     # there, keep it clear) and counts its height. Cups inside the stack zone are never picked.
     # detect_stack: true finds it in the point cloud instead (position, height, cup count each
     # scan; any starter cups anywhere in the zone). Off for now to keep things simple.
     detect_stack: false
-    stack_zone_x_min: 0.32
-    stack_zone_x_max: 0.48
-    stack_zone_y_min: 0.56
-    stack_zone_y_max: 0.80
-    stack_x: 0.40                 # where the first cup is set down (28 cm left of the gripper at tuck)
-    stack_y: 0.66
+    stack_zone_x_min: 0.36
+    stack_zone_x_max: 0.56
+    stack_zone_y_min: 0.45
+    stack_zone_y_max: 0.72
+    stack_x: 0.45                 # where the first cup is set down (31 cm left of the gripper at the scan pose)
+    stack_y: 0.56
     stack_initial_count: 0        # 0 = start empty; N = N cups already there
 
     # ---- Cups (MEASURE) -----------------------------------------------------------
@@ -89,12 +88,12 @@
     trajectory_controller: scaled_joint_trajectory_controller   # joint_trajectory_controller in sim
     settle_time: 1.0              # wait after stopping before trusting /cups
     min_confidence: 0.3
-    # Scan pose: where the camera looks at the table between cups. [0.0] = wherever the arm is when
-    # the task starts (freedrive it there: camera over the cups and stack spot, gripper pointing
-    # straight down); the task logs that pose as a scan_joints line to paste here to fix it.
-    # Lab tuck pose (camera partly past the table on Baymax):
-    #   [4.7296, -1.8401, -1.4291, -1.4021, 1.5817, -3.1329]
-    scan_joints: [0.0]
+    # Scan pose: where the camera looks at the table between cups, standard UR order [pan,
+    # shoulder_lift, elbow, wrist_1, wrist_2, wrist_3]. Baymax, freedrive, 2026-11-30: wrist at
+    # (0.137, 0.559, 0.61), gripper straight down. [0.0] = wherever the arm is when the task
+    # starts (it then logs the pose as a scan_joints line). Lab tuck pose, for reference
+    # (camera lower and partly past the table): [4.7296, -1.8401, -1.4291, -1.4021, 1.5817, -3.1329]
+    scan_joints: [4.7059, -1.7900, -1.0043, -1.9274, 1.5736, -3.1425]
 
     # Fixed lab obstacles (Lab 5 obstacles.yaml), base_link. 6 numbers per box:
     # size x y z, center x y z. The table is added separately at the measured TABLE_Z.
