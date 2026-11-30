@@ -21,7 +21,7 @@
     # Cups are scattered inside the workspace; the stack goes in the stack zone (keep them apart).
     workspace_x_min: -0.27
     workspace_x_max: 0.30
-    workspace_y_min: 0.45
+    workspace_y_min: 0.60
     workspace_y_max: 0.82
     # Stack: by default the robot starts it on the empty table at stack_x/stack_y (tape a mark
     # there, keep it clear) and counts its height. Cups inside the stack zone are never picked.
@@ -30,10 +30,10 @@
     detect_stack: false
     stack_zone_x_min: 0.36
     stack_zone_x_max: 0.56
-    stack_zone_y_min: 0.45
+    stack_zone_y_min: 0.60
     stack_zone_y_max: 0.72
     stack_x: 0.45                 # where the first cup is set down (31 cm left of the gripper at the scan pose)
-    stack_y: 0.56
+    stack_y: 0.66
     stack_initial_count: 0        # 0 = start empty; N = N cups already there
 
     # ---- Cups (MEASURE) -----------------------------------------------------------
@@ -87,7 +87,7 @@
     velocity_scale: 0.2
     trajectory_controller: scaled_joint_trajectory_controller   # joint_trajectory_controller in sim
     settle_time: 1.0              # wait after stopping before trusting /cups
-    min_confidence: 0.3
+    min_confidence: 0.0
     # Scan pose: where the camera looks at the table between cups, standard UR order [pan,
     # shoulder_lift, elbow, wrist_1, wrist_2, wrist_3]. Baymax, freedrive, 2026-11-30: wrist at
     # (0.137, 0.559, 0.61), gripper straight down. [0.0] = wherever the arm is when the task
