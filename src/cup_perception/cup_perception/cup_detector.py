@@ -59,7 +59,7 @@ class DetectorParams:
     round_aspect: float = 1.15            # minAreaRect long/short below this = round
     length_tol: float = 0.30              # toppled blob length must be within 30% of a cup height
     toppled_min_confidence: float = 0.6   # "toppled" with less taper confidence = upright (Baymax)
-    unknown_as_upright: bool = True       # report blobs that fit neither as upright (conf 0.85)
+    unknown_as_upright: bool = True       # report blobs that fit neither as upright (conf 0.5)
     cup_specs: list = field(default_factory=lambda: [SOLO_16OZ])
 
 
@@ -235,7 +235,7 @@ def _classify_blob(cnt, hm: HeightMap, table_z: float, p: DetectorParams):
 
 def _unknown(p, xy, h, h_top, table_z, enc_xy, r_enc, cnt, feats):
     """A blob that is neither a clear upright nor a clear toppled cup. With
-    unknown_as_upright (default) it is reported as an upright cup with confidence 0.85: center
+    unknown_as_upright (default) it is reported as an upright cup with confidence 0.5: center
     from the tallest pixels (the rim) if they form one cup's rim, else the blob's center."""
     if not p.unknown_as_upright:
         return CupDetection(UNKNOWN, np.array([*enc_xy, table_z + h_top]), np.zeros(3), r_enc,
@@ -249,7 +249,7 @@ def _unknown(p, xy, h, h_top, table_z, enc_xy, r_enc, cnt, feats):
             c_xy = c
     feats["from_unknown"] = 1.0
     return CupDetection(UPRIGHT, np.array([c_xy[0], c_xy[1], table_z + h_top]),
-                        np.array([0.0, 0.0, 1.0]), spec.rim_radius, h_top, spec.name, 0.85,
+                        np.array([0.0, 0.0, 1.0]), spec.rim_radius, h_top, spec.name, 0.5,
                         c_xy, r_enc, cnt, feats)
 
 

@@ -63,9 +63,9 @@ def test_merged_blob_is_not_picked():
     cups, _, _ = detect_cups(make_scene(scene, table_z=TZ),
                              DetectorParams(unknown_as_upright=False))
     assert all(c.state == UNKNOWN for c in cups)
-    # Default: unknown blobs are reported as upright with confidence 0.85 (user's choice).
+    # Default: unknown blobs are reported as upright with confidence 0.5 (user's choice).
     cups, _, _ = detect_cups(make_scene(scene, table_z=TZ), DetectorParams())
-    assert all(c.state == UPRIGHT and c.confidence == 0.85 for c in cups)
+    assert all(c.state == UPRIGHT and c.confidence == 0.5 for c in cups)
 
 
 def _flying_pixels(rim_xy, rim_r, rim_z, table_z, toward, n=4000, length=0.04, seed=0):
