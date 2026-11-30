@@ -5,12 +5,10 @@ Pipeline
 1. estimate_table_z: densest height near the TABLE_Z prior (TABLE_Z differs per arm).
 2. make_height_map: top-down image, each pixel = max height above the table.
 3. Threshold + contours: one blob per cup (OpenCV).
-4. Classify each blob, by height first (robust), then shape:
-     upright  -> tall: top near the cup height (~120 mm). Shape is not trusted for this:
-                 depth-camera edge artifacts and the view edge distort the round footprint.
-     toppled  -> low (at most ~ the rim diameter, ~97 mm) and elongated; the wider and taller
-                 end is the opening
-     unknown  -> anything else (touching cups, cut off by the edge of the view); never picked
+4. Classify each blob from its shape and height profile:
+     upright  -> round footprint
+     toppled  -> trapezoid footprint; the wider and taller end is the rim
+     unknown  -> anything else (e.g. touching cups merged into one blob); never picked
 5. Pose: rim center, opening axis (base -> rim), rim radius.
 
 Scope: cups are upright or on their side, and not touching each other.
@@ -60,9 +58,6 @@ class DetectorParams:
     round_fill: float = 0.70              # blob area / enclosing-circle area above this = round
     round_aspect: float = 1.15            # minAreaRect long/short below this = round
     length_tol: float = 0.30              # toppled blob length must be within 30% of a cup height
-    edge_margin: int = 2                  # px: blobs touching the view edge are cut off -> unknown
-    view_pad: float = 0.07                # look this far past x_range/y_range, so a cup centered
-                                          # inside the workspace is seen whole (> rim radius)
     cup_specs: list = field(default_factory=lambda: [SOLO_16OZ])
 
 
@@ -163,10 +158,7 @@ def detect_cups(points: np.ndarray, params: DetectorParams):
     if table_z is None:
         table_z = params.table_z_prior
 
-    pad = params.view_pad
-    hm = make_height_map(points, table_z,
-                         (params.x_range[0] - pad, params.x_range[1] + pad),
-                         (params.y_range[0] - pad, params.y_range[1] + pad), params.resolution)
+    hm = make_height_map(points, table_z, params.x_range, params.y_range, params.resolution)
     mask = (hm.h > params.min_object_height).astype(np.uint8)
     k = np.ones((3, 3), np.uint8)
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, k, iterations=1)  # fill depth dropouts
@@ -205,57 +197,26 @@ def _classify_blob(cnt, hm: HeightMap, table_z: float, p: DetectorParams):
 
     feats = dict(area=area, fill=fill, aspect=aspect, h_top=h_top, r_enc=r_enc)
 
-    # Cut off by the edge of the view: shape and size are unreliable, never pick it.
-    ny, nx = hm.h.shape
-    x, y, w, hgt = cv2.boundingRect(cnt)
-    m = p.edge_margin
-    if x <= m or y <= m or x + w >= nx - m or y + hgt >= ny - m:
-        feats["cut_off"] = 1.0
-        return CupDetection(UNKNOWN, np.array([*enc_xy, table_z + h_top]), np.zeros(3), r_enc,
-                            h_top, "", 0.0, enc_xy, r_enc, cnt, feats)
-
-    # Upright vs toppled by height: an upright cup stands ~cup height tall, a toppled one is
-    # at most ~its rim diameter. Split halfway between the two.
-    spec_h = max(p.cup_specs, key=lambda s: s.height)
-    upright_min = 0.5 * (spec_h.height + 2 * spec_h.rim_radius)
-    feats["upright_min"] = upright_min
-
-    if h_top >= upright_min:
-        # Upright. Fit the rim circle to the tallest pixels (the rim ring) only: edge artifacts
-        # (stray points between the rim and the table) are lower and get left out.
-        ring = h > 0.85 * h_top
-        if ring.sum() < 10:
-            ring = np.ones(len(h), bool)
-        c_xy, r_fit = fit_circle(xy[ring])
-        for _ in range(3):                         # drop outliers, refit
-            res_ = np.abs(np.linalg.norm(xy[ring] - c_xy, axis=1) - r_fit)
-            keep = res_ < max(3 * res, 2.5 * np.median(res_))
-            if keep.sum() < 10:
-                break
-            idx = np.flatnonzero(ring)[keep]
-            ring = np.zeros(len(h), bool)
-            ring[idx] = True
-            c_xy, r_fit = fit_circle(xy[ring])
+    if fill > p.round_fill and aspect < p.round_aspect:
+        # Round footprint: upright. Fit a circle to the outline, then refine it on the rim
+        # ring itself (tallest pixels near the edge); the outline is widened by depth noise
+        # and the morphology.
+        cnt_xy = hm.px_to_xy(cnt[:, 0, 0], cnt[:, 0, 1])
+        c_xy, r_fit = fit_circle(cnt_xy)
         d = np.linalg.norm(xy - c_xy, axis=1)
-        # One cup only: rim-height pixels well outside this rim belong to another cup (touching
-        # cups merged into one blob). Edge artifacts reach rim height only right next to the rim.
-        stray = (h > 0.85 * h_top) & (d > r_fit + 0.02)
-        feats["stray_frac"] = float(stray.sum()) / max(int(ring.sum()), 1)
-        spec = _nearest_spec(p.cup_specs, rim_radius=r_fit)
-        feats["rim_r"] = r_fit
-        if (feats["stray_frac"] > 0.2
-                or abs(r_fit - spec.rim_radius) > 0.25 * spec.rim_radius):   # not one cup's rim
-            return CupDetection(UNKNOWN, np.array([*enc_xy, table_z + h_top]), np.zeros(3),
-                                r_enc, h_top, "", 0.0, enc_xy, r_enc, cnt, feats)
+        ring = (h > 0.85 * h_top) & (d > 0.6 * r_fit)
+        if ring.sum() > 30:
+            c_xy, r_fit = fit_circle(xy[ring])
+            d = np.linalg.norm(xy - c_xy, axis=1)
         # Confidence: an open cup seen from above has a low center (you see into it).
         center = d < 0.4 * r_fit
         center_ratio = float(np.median(h[center])) / max(h_top, 1e-6) if center.any() else 1.0
         feats["center_ratio"] = center_ratio
-        rim_z = table_z + float(np.percentile(h[ring], 90))
-        conf = float(np.clip(1.0 - center_ratio, 0, 1))
+        spec = _nearest_spec(p.cup_specs, rim_radius=r_fit)
+        rim_z = table_z + float(np.percentile(h[d > 0.7 * r_fit], 90))
         return CupDetection(UPRIGHT, np.array([c_xy[0], c_xy[1], rim_z]),
-                            np.array([0.0, 0.0, 1.0]), r_fit, h_top, spec.name, conf,
-                            c_xy, r_enc, cnt, feats)
+                            np.array([0.0, 0.0, 1.0]), r_fit, h_top, spec.name,
+                            float(np.clip(1.0 - center_ratio, 0, 1)), c_xy, r_enc, cnt, feats)
 
     if aspect >= 1.05:
         det = _toppled_pose(xy, h, table_z, p, cnt, enc_xy, r_enc, feats)

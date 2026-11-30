@@ -12,7 +12,7 @@ tools/                 offline scripts (synthetic scenes, clouds saved in the la
 
 ## How it works
 
-- **Perception:** cloud → `base_link` → top-down height map → one blob per cup. Tall (top ≥ ~109 mm, i.e. near the 120 mm cup height) = upright, rim circle fit on the tallest pixels; low and elongated = toppled (the wider, taller end is the opening); anything else (touching cups, cut off by the view edge, wrong rim size) = unknown, never picked. Classifying by height, not footprint shape, keeps depth-camera edge artifacts from turning upright cups into toppled ones. The table height is measured every frame.
+- **Perception:** cloud → `base_link` → top-down height map → one blob per cup. Round = upright; trapezoid = toppled (the wider, taller end is the opening); anything else = unknown, never picked. The table height is measured every frame.
 - **Stack:** the first cup is set down upright at `stack_x/stack_y` (start with the spot empty) and the rest nest on it; the height is counted. `detect_stack: true` finds an existing stack in the point cloud instead (off for now).
 - **Grasp:** pinch the cup's **wall** just below the rolled lip, one finger inside and one outside. The stock fingers' 20 mm straight tip grips; their jog keeps the upper finger off the lip. Upright cups: top-down, on the side away from neighbors. Toppled cups: in through the opening, on the left/right side of the wall so the camera mount stays up.
 - **Toppled cups** (`toppled_mode: right_in_place`, default): lift, turn mouth-up, set down upright where it lay; the next pass stacks it as an upright cup. `right_and_stack` carries it straight to the stack instead.

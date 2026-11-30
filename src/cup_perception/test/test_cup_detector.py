@@ -4,7 +4,7 @@ import pytest
 
 from cup_perception.cup_detector import (DetectorParams, detect_cups, estimate_table_z,
                                          SOLO_16OZ, UPRIGHT, TOPPLED, UNKNOWN)
-from cup_perception.synthetic import add_edge_artifacts, make_scene, true_pose
+from cup_perception.synthetic import make_scene, true_pose
 
 TZ = -0.16
 
@@ -62,20 +62,3 @@ def test_merged_blob_is_not_picked():
     scene = [('upright', (0.0, 0.6), 0), ('upright', (0.095, 0.6), 0)]
     cups, _, _ = detect_cups(make_scene(scene, table_z=TZ), DetectorParams())
     assert all(c.state == UNKNOWN for c in cups)
-
-
-@pytest.mark.parametrize('xy', [(0.15, 0.74), (0.0, 0.62), (0.2, 0.82), (-0.15, 0.82)])
-def test_upright_with_edge_artifacts(xy):
-    # Depth-camera edge artifacts stretch the round footprint; it must still read as upright
-    # (classified by height, rim fit on the tallest pixels).
-    pts = add_edge_artifacts(make_scene([('upright', xy, 0)], table_z=TZ), TZ, frac=0.05)
-    cups, _, _ = detect_cups(pts, DetectorParams(x_range=(-0.2, 0.48), y_range=(0.56, 0.85)))
-    assert [c.state for c in cups] == [UPRIGHT]
-    assert np.linalg.norm(cups[0].rim_center[:2] - np.asarray(xy)) < 0.006
-
-
-def test_upright_near_view_edge():
-    # A cup centered just inside the workspace hangs over its edge; it must be seen whole.
-    pts = make_scene([('upright', (0.0, 0.57), 0)], table_z=TZ)
-    cups, _, _ = detect_cups(pts, DetectorParams(x_range=(-0.2, 0.48), y_range=(0.56, 0.85)))
-    assert [c.state for c in cups] == [UPRIGHT]
