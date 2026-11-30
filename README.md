@@ -138,7 +138,7 @@ ros2 launch cup_manipulation bringup.launch.py realsense:=false task:=false
 ros2 run cup_perception fake_cups --ros-args --params-file $(ros2 pkg prefix cup_manipulation)/share/cup_manipulation/config/params.yaml -p scene:=random:6:1
 ```
 ```bash
-ros2 run cup_manipulation stack_task --ros-args --params-file $(ros2 pkg prefix cup_manipulation)/share/cup_manipulation/config/params.yaml -p phase:=all_cups -p trajectory_controller:=joint_trajectory_controller -p perception_z_offset:=0.0
+ros2 run cup_manipulation stack_task --ros-args --params-file $(ros2 pkg prefix cup_manipulation)/share/cup_manipulation/config/params.yaml -p phase:=all_cups -p trajectory_controller:=joint_trajectory_controller -p perception_z_offset:=0.0 -p "scan_joints:=[4.7296,-1.8401,-1.4291,-1.4021,1.5817,-3.1329]"
 ```
 Verified on ur_robot_driver 2.16 / MoveIt 2.5.10 (some versions use `use_mock_hardware:=true`). `fake_cups` options: `scene:=default|random:<n>:<seed>`, `fake_stack_count:=N` (N starter cups, for `detect_stack: true`). It checks planning and reachability, not grasp physics.
 
