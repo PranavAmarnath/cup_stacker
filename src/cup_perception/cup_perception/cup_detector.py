@@ -59,6 +59,7 @@ class DetectorParams:
     round_aspect: float = 1.15            # minAreaRect long/short below this = round
     length_tol: float = 0.30              # toppled blob length must be within 30% of a cup height
     toppled_min_confidence: float = 0.6   # "toppled" with less taper confidence = upright (Baymax)
+    unknown_as_upright: bool = True       # report blobs that fit neither as upright (conf 0.5)
     cup_specs: list = field(default_factory=lambda: [SOLO_16OZ])
 
 
@@ -229,12 +230,27 @@ def _classify_blob(cnt, hm: HeightMap, table_z: float, p: DetectorParams):
             if abs(det.length - spec.height) <= p.length_tol * spec.height:
                 return det
 
-    return _unknown(enc_xy, table_z, h_top, r_enc, cnt, feats)
+    return _unknown(p, xy, h, h_top, table_z, enc_xy, r_enc, cnt, feats)
 
 
-def _unknown(enc_xy, table_z, h_top, r_enc, cnt, feats):
-    return CupDetection(UNKNOWN, np.array([*enc_xy, table_z + h_top]), np.zeros(3), r_enc,
-                        h_top, "", 0.0, enc_xy, r_enc, cnt, feats)
+def _unknown(p, xy, h, h_top, table_z, enc_xy, r_enc, cnt, feats):
+    """A blob that is neither a clear upright nor a clear toppled cup. With
+    unknown_as_upright (default) it is reported as an upright cup with confidence 0.5: center
+    from the tallest pixels (the rim) if they form one cup's rim, else the blob's center."""
+    if not p.unknown_as_upright:
+        return CupDetection(UNKNOWN, np.array([*enc_xy, table_z + h_top]), np.zeros(3), r_enc,
+                            h_top, "", 0.0, enc_xy, r_enc, cnt, feats)
+    spec = p.cup_specs[0]
+    c_xy = np.asarray(enc_xy, float)
+    top = h > 0.85 * h_top
+    if top.sum() >= 10:
+        c, r = fit_circle(xy[top])
+        if r <= 1.3 * spec.rim_radius:
+            c_xy = c
+    feats["from_unknown"] = 1.0
+    return CupDetection(UPRIGHT, np.array([c_xy[0], c_xy[1], table_z + h_top]),
+                        np.array([0.0, 0.0, 1.0]), spec.rim_radius, h_top, spec.name, 0.5,
+                        c_xy, r_enc, cnt, feats)
 
 
 def _upright_pose(cnt, hm, xy, h, h_top, table_z, p, enc_xy, r_enc, feats, from_outline,
@@ -250,7 +266,7 @@ def _upright_pose(cnt, hm, xy, h, h_top, table_z, p, enc_xy, r_enc, feats, from_
         feats["upright_rim_r"] = r_fit
         # Only clearly wider than one cup (two touching cups merged into one blob) is unknown.
         if r_fit > 1.3 * max(s.rim_radius for s in p.cup_specs):   # 2 cups fit ~69 mm
-            return _unknown(enc_xy, table_z, h_top, r_enc, cnt, feats)
+            return _unknown(p, xy, h, h_top, table_z, enc_xy, r_enc, cnt, feats)
     d = np.linalg.norm(xy - c_xy, axis=1)
     ring = (h > 0.85 * h_top) & (d > 0.6 * r_fit)
     if ring.sum() > 30:

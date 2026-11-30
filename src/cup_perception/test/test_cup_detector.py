@@ -60,8 +60,12 @@ def test_mixed_scene_and_wrong_table_prior():
 def test_merged_blob_is_not_picked():
     # Out of scope, but two touching cups must not turn into one bogus "toppled" cup.
     scene = [('upright', (0.0, 0.6), 0), ('upright', (0.095, 0.6), 0)]
-    cups, _, _ = detect_cups(make_scene(scene, table_z=TZ), DetectorParams())
+    cups, _, _ = detect_cups(make_scene(scene, table_z=TZ),
+                             DetectorParams(unknown_as_upright=False))
     assert all(c.state == UNKNOWN for c in cups)
+    # Default: unknown blobs are reported as upright with confidence 0.5 (user's choice).
+    cups, _, _ = detect_cups(make_scene(scene, table_z=TZ), DetectorParams())
+    assert all(c.state == UPRIGHT and c.confidence == 0.5 for c in cups)
 
 
 def _flying_pixels(rim_xy, rim_r, rim_z, table_z, toward, n=4000, length=0.04, seed=0):

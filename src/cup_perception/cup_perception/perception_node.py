@@ -95,6 +95,7 @@ class CupPerception(Node):
             resolution=float(dp('resolution', 0.003).value),
             min_object_height=float(dp('min_object_height', 0.012).value),
             toppled_min_confidence=float(dp('toppled_min_confidence', 0.6).value),
+            unknown_as_upright=bool(dp('unknown_as_upright', True).value),
             cup_specs=specs,
         )
 
