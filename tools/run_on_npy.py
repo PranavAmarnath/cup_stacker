@@ -34,7 +34,8 @@ def main():
             f = c.features
             print(f'  {i}: {c.state:8s} conf {c.confidence:.2f} rim {np.round(c.rim_center, 3)} '
                   f'R {c.rim_radius * 1000:.0f} mm  fill {f["fill"]:.2f} aspect {f["aspect"]:.2f}'
-                  + (f' center_ratio {f["center_ratio"]:.2f}' if 'center_ratio' in f else ''))
+                  + f' height {f["h_top"] * 1000:.0f} mm (upright if >= {f.get("upright_min", 0) * 1000:.0f})'
+                  + (' CUT OFF by view edge' if f.get('cut_off') else ''))
         out = os.path.splitext(fn)[0] + '_debug.png'
         cv2.imwrite(out, cv2.resize(draw_debug(hm, cups), None, fx=3, fy=3,
                                     interpolation=cv2.INTER_NEAREST))

@@ -105,3 +105,18 @@ def make_scene(cups, table_z=-0.16, x_range=(-0.30, 0.30), y_range=(0.35, 0.85),
     junk = rng.uniform([x_range[0], y_range[0], table_z - 0.3],
                        [x_range[1], y_range[1], table_z - 0.05], (300, 3))
     return np.vstack([pts, junk]).astype(np.float32)
+
+
+def add_edge_artifacts(points, table_z, camera=(0.15, 0.74, 0.43), frac=0.05, n_per=6, seed=0):
+    """RealSense 'flying pixels': stray points on the camera ray between a cup's top edge and
+    the table behind it. They stretch an upright cup's footprint away from the camera."""
+    rng = np.random.default_rng(seed)
+    cam = np.asarray(camera, float)
+    top = points[points[:, 2] > table_z + 0.10]
+    top = top[rng.random(len(top)) < frac]
+    out = []
+    for p in top:
+        d = (p - cam) / np.linalg.norm(p - cam)
+        s = (table_z - p[2]) / d[2]
+        out.extend(p + t * d for t in rng.uniform(0, s, n_per))
+    return np.vstack([points, np.array(out).reshape(-1, 3)]).astype(np.float32)
