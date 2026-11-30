@@ -110,9 +110,9 @@
     resolution: 0.003
     min_object_height: 0.012
     # A "toppled" blob with less taper confidence than this is an upright cup with a stretched
-    # outline (Baymax: all of them were). Real toppled cups should score above it; lower it if
-    # a lying cup gets called upright.
-    toppled_min_confidence: 0.6
+    # outline (Baymax). Real toppled cups must score above it (synthetic ones: >= 0.92); lower it
+    # if a lying cup gets called upright.
+    toppled_min_confidence: 0.85
     # Blobs that are neither a clear upright nor a clear toppled cup (state 2) are reported as
     # upright with confidence 0.5. Keep cups >= 15 cm apart and nothing else in the workspace:
     # two touching cups or a stray object would then be picked as one upright cup.

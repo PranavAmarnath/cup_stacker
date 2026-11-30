@@ -58,7 +58,7 @@ class DetectorParams:
     round_fill: float = 0.70              # blob area / enclosing-circle area above this = round
     round_aspect: float = 1.15            # minAreaRect long/short below this = round
     length_tol: float = 0.30              # toppled blob length must be within 30% of a cup height
-    toppled_min_confidence: float = 0.6   # "toppled" with less taper confidence = upright (Baymax)
+    toppled_min_confidence: float = 0.85  # "toppled" with less taper confidence = upright (Baymax)
     unknown_as_upright: bool = True       # report blobs that fit neither as upright (conf 0.5)
     cup_specs: list = field(default_factory=lambda: [SOLO_16OZ])
 
