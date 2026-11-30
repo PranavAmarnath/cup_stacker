@@ -62,3 +62,34 @@ def test_merged_blob_is_not_picked():
     scene = [('upright', (0.0, 0.6), 0), ('upright', (0.095, 0.6), 0)]
     cups, _, _ = detect_cups(make_scene(scene, table_z=TZ), DetectorParams())
     assert all(c.state == UNKNOWN for c in cups)
+
+
+def _flying_pixels(rim_xy, rim_r, rim_z, table_z, toward, n=4000, length=0.04, seed=0):
+    """RealSense edge smear: points between the rim and the table behind it, along the view."""
+    rng = np.random.default_rng(seed)
+    d = np.asarray(toward, float) / np.linalg.norm(toward)
+    t = rng.uniform(0, 1, n)                                  # 0 at the rim, 1 at the table
+    ang = rng.uniform(-0.6, 0.6, n)                            # on the far side of the rim
+    side = np.stack([np.cos(np.arctan2(d[1], d[0]) + ang), np.sin(np.arctan2(d[1], d[0]) + ang)], 1)
+    xy = np.asarray(rim_xy) + side * rim_r + d * (t * length)[:, None]
+    z = rim_z + (table_z - rim_z) * t
+    return np.column_stack([xy, z])
+
+
+def test_upright_with_smeared_edge_is_still_upright():
+    # A real-cloud failure: every upright cup came out "toppled". The rim-to-table smear makes
+    # the outline long; height still says upright.
+    from cup_perception.cup_detector import UPRIGHT
+    for k, toward in enumerate([(0, 1), (1, 0), (-1, 1), (0, -1)]):
+        xy = (0.05, 0.66)
+        pts = make_scene([('upright', xy, 0)], table_z=TZ, x_range=(-0.2, 0.3), y_range=(0.5, 0.85),
+                         seed=k)
+        rim, _ = true_pose(SOLO_16OZ, 'upright', xy, 0, TZ)
+        smear = _flying_pixels(xy, SOLO_16OZ.rim_radius, rim[2], TZ, toward, seed=k)
+        cups, _, _ = detect_cups(np.vstack([pts, smear]).astype(np.float32),
+                                 DetectorParams(x_range=(-0.2, 0.3), y_range=(0.5, 0.85)))
+        assert len(cups) == 1
+        c = cups[0]
+        assert c.features['aspect'] > 1.15 or not c.features['round']   # outline really smeared
+        assert c.state == UPRIGHT, c.features
+        assert np.linalg.norm(c.rim_center[:2] - rim[:2]) < 0.006

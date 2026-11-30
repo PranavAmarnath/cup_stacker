@@ -136,6 +136,12 @@ def fit_circle(xy: np.ndarray):
     return np.array([cx, cy]), float(np.sqrt(max(d + cx ** 2 + cy ** 2, 0.0)))
 
 
+def upright_min_height(specs) -> float:
+    """Blobs at least this tall are upright: halfway between a cup lying on its side
+    (2 R cos(beta), measured at the rim end) and standing up (its height)."""
+    return min(0.5 * (s.height + 2 * s.rim_radius * np.cos(s.half_angle)) for s in specs)
+
+
 def _nearest_spec(specs, rim_radius=None, length=None):
     best, best_err = specs[0], np.inf
     for s in specs:
@@ -196,13 +202,28 @@ def _classify_blob(cnt, hm: HeightMap, table_z: float, p: DetectorParams):
     enc_xy = hm.px_to_xy(ccx, ccy)
 
     feats = dict(area=area, fill=fill, aspect=aspect, h_top=h_top, r_enc=r_enc)
+    round_ = fill > p.round_fill and aspect < p.round_aspect
+    # Height decides when the outline can't: a cup on its side is at most 2R cos(beta) tall
+    # (~97 mm), an upright cup is its full height (120 mm). Real clouds smear the rim edge
+    # along the camera's line of sight ("flying pixels"), which stretches an upright cup's
+    # outline so it no longer looks round; the smear never makes it taller.
+    tall = h_top >= upright_min_height(p.cup_specs)
+    feats.update(round=round_, tall=tall)
 
-    if fill > p.round_fill and aspect < p.round_aspect:
-        # Round footprint: upright. Fit a circle to the outline, then refine it on the rim
-        # ring itself (tallest pixels near the edge); the outline is widened by depth noise
-        # and the morphology.
-        cnt_xy = hm.px_to_xy(cnt[:, 0, 0], cnt[:, 0, 1])
-        c_xy, r_fit = fit_circle(cnt_xy)
+    if round_ or tall:
+        # Upright. Fit a circle to the outline (or, if the outline is smeared, to the tallest
+        # pixels: the rim), then refine it on the rim ring itself (tallest pixels near the
+        # edge); the outline is widened by depth noise and the morphology.
+        top = h > 0.85 * h_top
+        if round_ or top.sum() < 10:
+            c_xy, r_fit = fit_circle(hm.px_to_xy(cnt[:, 0, 0], cnt[:, 0, 1]))
+        else:
+            c_xy, r_fit = fit_circle(xy[top])
+            # One cup's rim, not two touching cups merged into one tall blob.
+            spec = _nearest_spec(p.cup_specs, rim_radius=r_fit)
+            if abs(r_fit - spec.rim_radius) > 0.2 * spec.rim_radius:
+                return CupDetection(UNKNOWN, np.array([*enc_xy, table_z + h_top]), np.zeros(3),
+                                    r_enc, h_top, "", 0.0, enc_xy, r_enc, cnt, feats)
         d = np.linalg.norm(xy - c_xy, axis=1)
         ring = (h > 0.85 * h_top) & (d > 0.6 * r_fit)
         if ring.sum() > 30:
