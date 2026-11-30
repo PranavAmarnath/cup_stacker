@@ -43,7 +43,7 @@ Directions are as seen standing at the workstation facing the robot (the camera 
 | Toppled cups | **12–30 cm to your right**, from 5 cm behind G to 9 cm toward you; opening facing the robot (best), never toward the stack | x −0.18…0, y 0.56…0.70 |
 | Spacing | ≥ 15 cm between cup centers, ≥ 20 cm from the stack mark | |
 
-Everything must stay inside the camera's view (checklist step 4).
+Everything must stay inside the camera's view (checklist step 4). **This map is for the tuck view; the scan pose is now chosen by freedrive (below), so the map and the workspace/stack-zone boxes will be updated once that pose is fixed.**
 
 ## Build and run (Cory 105)
 
@@ -62,12 +62,14 @@ Normal run, one command per terminal:
 ```bash
 ros2 run ur7e_utils enable_comms
 ```
+Move the arm to the **scan pose**: camera over the cups and the stack spot, gripper pointing straight down (Ctrl+C when there):
 ```bash
-ros2 run ur7e_utils tuck
+ros2 run ur7e_utils freedrive
 ```
 ```bash
 ros2 launch cup_manipulation bringup.launch.py phase:=plan_only
 ```
+With `scan_joints: [0.0]` (default) the task uses the pose the arm is in when it starts, returns there between cups, and logs it as a `scan_joints: [...]` line. Paste that into `params.yaml` to make it permanent (then the task moves there itself).
 `bringup.launch.py` starts the camera, perception, MoveIt + RViz and the task. Options: `phase:=…` (which phase), `task:=false` (start everything **except** the task, so the arm never moves: used for checking and calibrating), `dump_dir:=$HOME/cup_clouds` (save the point cloud to that folder every 2 s), `table_z:=-0.158` (override TABLE_Z). With `task:=false` running, start the task by itself in another terminal (`P` is the config file):
 ```bash
 P=$(ros2 pkg prefix cup_manipulation)/share/cup_manipulation/config/params.yaml
@@ -79,7 +81,7 @@ RViz: set Fixed Frame to `base_link`; Add → By topic: `/cup_markers`, `/grasp_
 
 ## First lab session checklist
 
-Setup for all steps: terminal 1 `enable_comms`, terminal 2 `tuck`, terminal 3:
+Setup for all steps: terminal 1 `enable_comms`, terminal 2 `freedrive` to the scan pose (Ctrl+C there), terminal 3:
 ```bash
 ros2 launch cup_manipulation bringup.launch.py task:=false
 ```
@@ -105,12 +107,12 @@ Use terminal 4 for the commands below. After editing `src/cup_manipulation/confi
    ```bash
    ros2 run tf2_ros tf2_echo base_link wrist_3_link
    ```
-   Real table z = (wrist z) − 0.160. Set `perception_z_offset` = real table z − step 3's number (expected ≈ −0.07). Then `tuck` again.
+   Real table z = (wrist z) − 0.160. Set `perception_z_offset` = real table z − step 3's number (Baymax: −0.209 − (−0.141) = −0.068). Then return to the scan pose.
 6. **Sideways calibration.** Place an upright cup under the camera, read its center (`rim_center` x, y):
    ```bash
    ros2 topic echo /cups --once
    ```
-   Freedrive the fingertips (midpoint between them) to the middle of that cup's opening, then `tf2_echo base_link wrist_3_link` as above: wrist x, y should match within ~5 mm. If off consistently, add the difference to `camera_xyz` (x, y). Then `tuck`.
+   Freedrive the fingertips (midpoint between them) to the middle of that cup's opening, then `tf2_echo base_link wrist_3_link` as above: wrist x, y should match within ~5 mm. If off consistently, add the difference to `camera_xyz` (x, y). Then return to the scan pose.
 7. **Gripper.** Open it (the service only toggles; run again to close), measure the finger gap with calipers → `gripper_stroke`; leave it **open**:
    ```bash
    ros2 service call /toggle_gripper std_srvs/srv/Trigger {}
