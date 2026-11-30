@@ -213,19 +213,18 @@ def _classify_blob(cnt, hm: HeightMap, table_z: float, p: DetectorParams):
 
     if round_ or tall:
         return _upright_pose(cnt, hm, xy, h, h_top, table_z, p, enc_xy, r_enc, feats,
-                             from_outline=round_)
+                             from_outline=round_, conf=1.0)
 
     if aspect >= 1.05:
         det = _toppled_pose(xy, h, table_z, p, cnt, enc_xy, r_enc, feats)
         if det is not None:
             if det.confidence < p.toppled_min_confidence:
-                # No clear taper: a cup lying down always has one end wider and taller. This is
-                # an upright cup with a stretched outline (seen on Baymax: every "toppled" cup
-                # under ~0.6 confidence was upright). Refit as upright; unknown if its top is
-                # not one cup's rim.
+                # Simple check: no clear taper means upright. A cup lying down always has one
+                # end wider and taller (confidence near 1); on Baymax every "toppled" blob under
+                # 0.6 was an upright cup with a stretched outline.
                 feats["toppled_conf"] = det.confidence
                 return _upright_pose(cnt, hm, xy, h, h_top, table_z, p, enc_xy, r_enc, feats,
-                                     from_outline=False)
+                                     from_outline=False, conf=1.0 - det.confidence)
             spec = next(s for s in p.cup_specs if s.name == det.cup_type)
             if abs(det.length - spec.height) <= p.length_tol * spec.height:
                 return det
@@ -238,7 +237,8 @@ def _unknown(enc_xy, table_z, h_top, r_enc, cnt, feats):
                         h_top, "", 0.0, enc_xy, r_enc, cnt, feats)
 
 
-def _upright_pose(cnt, hm, xy, h, h_top, table_z, p, enc_xy, r_enc, feats, from_outline):
+def _upright_pose(cnt, hm, xy, h, h_top, table_z, p, enc_xy, r_enc, feats, from_outline,
+                  conf=1.0):
     """Upright cup: fit the rim circle. From the outline if it is round; otherwise from the
     tallest pixels (the rim), which edge smear doesn't reach. Then refine on the rim ring
     (tallest pixels near the edge); the outline is widened by depth noise and the morphology."""
@@ -247,25 +247,26 @@ def _upright_pose(cnt, hm, xy, h, h_top, table_z, p, enc_xy, r_enc, feats, from_
         c_xy, r_fit = fit_circle(hm.px_to_xy(cnt[:, 0, 0], cnt[:, 0, 1]))
     else:
         c_xy, r_fit = fit_circle(xy[top])
-        # One cup's rim, not two touching cups merged into one blob, or a cup lying down.
-        spec = _nearest_spec(p.cup_specs, rim_radius=r_fit)
         feats["upright_rim_r"] = r_fit
-        if abs(r_fit - spec.rim_radius) > 0.25 * spec.rim_radius:
+        # Only clearly wider than one cup (two touching cups merged into one blob) is unknown.
+        if r_fit > 1.3 * max(s.rim_radius for s in p.cup_specs):   # 2 cups fit ~69 mm
             return _unknown(enc_xy, table_z, h_top, r_enc, cnt, feats)
     d = np.linalg.norm(xy - c_xy, axis=1)
     ring = (h > 0.85 * h_top) & (d > 0.6 * r_fit)
     if ring.sum() > 30:
         c_xy, r_fit = fit_circle(xy[ring])
         d = np.linalg.norm(xy - c_xy, axis=1)
-    # Confidence: an open cup seen from above has a low center (you see into it).
+    # (How much of the inside is visible; info only: the Baymax camera doesn't see into cups.)
     center = d < 0.4 * r_fit
-    center_ratio = float(np.median(h[center])) / max(h_top, 1e-6) if center.any() else 1.0
-    feats["center_ratio"] = center_ratio
+    feats["center_ratio"] = (float(np.median(h[center])) / max(h_top, 1e-6)
+                             if center.any() else 1.0)
     spec = _nearest_spec(p.cup_specs, rim_radius=r_fit)
+    if abs(r_fit - spec.rim_radius) > 0.25 * spec.rim_radius:
+        r_fit = spec.rim_radius                    # fit looks off: use the measured cup
     rim_z = table_z + float(np.percentile(h[d > 0.7 * r_fit], 90))
     return CupDetection(UPRIGHT, np.array([c_xy[0], c_xy[1], rim_z]),
                         np.array([0.0, 0.0, 1.0]), r_fit, h_top, spec.name,
-                        float(np.clip(1.0 - center_ratio, 0, 1)), c_xy, r_enc, cnt, feats)
+                        float(np.clip(conf, 0, 1)), c_xy, r_enc, cnt, feats)
 
 
 def _toppled_pose(xy, h, table_z, p, cnt, enc_xy, r_enc, feats, n_bins=12):
