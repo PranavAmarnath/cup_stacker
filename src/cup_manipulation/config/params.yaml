@@ -109,4 +109,8 @@
     rate_hz: 2.0
     resolution: 0.003
     min_object_height: 0.012
+    # A "toppled" blob with less taper confidence than this is an upright cup with a stretched
+    # outline (Baymax: all of them were). Real toppled cups should score above it; lower it if
+    # a lying cup gets called upright.
+    toppled_min_confidence: 0.6
     dump_dir: ""                  # e.g. /home/<you>/cup_clouds to save clouds for offline work

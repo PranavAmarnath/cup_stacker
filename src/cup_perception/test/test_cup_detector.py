@@ -93,3 +93,26 @@ def test_upright_with_smeared_edge_is_still_upright():
         assert c.features['aspect'] > 1.15 or not c.features['round']   # outline really smeared
         assert c.state == UPRIGHT, c.features
         assert np.linalg.norm(c.rim_center[:2] - rim[:2]) < 0.006
+
+
+def test_low_confidence_toppled_is_upright():
+    # Baymax: upright cups came out "toppled" with confidence < 0.6. Reproduce: the camera reads
+    # the rim low (a 10 cm cup, so the height rule doesn't fire) and the edge smear stretches the
+    # outline. No taper -> low toppled confidence -> refit as upright.
+    from cup_perception.cup_detector import CupSpec, UPRIGHT
+    short = CupSpec("short", SOLO_16OZ.rim_radius, SOLO_16OZ.base_radius, 0.100)
+    for k, toward in enumerate([(0, 1), (1, 0), (-1, 1)]):
+        xy = (0.05, 0.66)
+        pts = make_scene([('upright', xy, 0)], table_z=TZ, x_range=(-0.2, 0.3),
+                         y_range=(0.5, 0.85), seed=k, spec=short)
+        # Stretched on two opposite sides: long, but no taper (unlike a one-sided smear, which
+        # looks like a confidently toppled cup and is caught by the height rule instead).
+        smear = [_flying_pixels(xy, short.rim_radius, TZ + short.height, TZ, sgn * np.array(toward),
+                                seed=k + i) for i, sgn in enumerate((1, -1))]
+        cups, _, _ = detect_cups(np.vstack([pts, *smear]).astype(np.float32),
+                                 DetectorParams(x_range=(-0.2, 0.3), y_range=(0.5, 0.85)))
+        assert len(cups) == 1
+        c = cups[0]
+        assert c.state == UPRIGHT, c.features
+        assert 'toppled_conf' in c.features and c.features['toppled_conf'] < 0.6
+        assert np.linalg.norm(c.rim_center[:2] - np.array(xy)) < 0.006

@@ -94,6 +94,7 @@ class CupPerception(Node):
             y_range=yr,
             resolution=float(dp('resolution', 0.003).value),
             min_object_height=float(dp('min_object_height', 0.012).value),
+            toppled_min_confidence=float(dp('toppled_min_confidence', 0.6).value),
             cup_specs=specs,
         )
 
