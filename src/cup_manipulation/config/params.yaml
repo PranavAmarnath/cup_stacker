@@ -80,10 +80,10 @@
     pregrasp_standoff: 0.08       # straight-line approach length
     carry_height: 0.30            # fingertip height above the table while carrying
     release_clearance: 0.01
-    # Toppled cups: right_in_place = turn mouth-up and set down where it lay, then stack it on a
-    # later pass as an upright cup (shorter side-grip hold, every cup stacked with the top-down
-    # grasp). right_and_stack = carry the side-gripped cup straight to the stack.
-    toppled_mode: right_in_place
+    # Toppled cups: right_and_stack = turn mouth-up and carry straight to the stack (same place as
+    # upright cups). right_in_place = set it down upright where it lay first, then stack it on a
+    # later pass (fails if that spot is outside the workspace, e.g. a cup near y_min).
+    toppled_mode: right_and_stack
     velocity_scale: 0.2
     trajectory_controller: scaled_joint_trajectory_controller   # joint_trajectory_controller in sim
     settle_time: 1.0              # wait after stopping before trusting /cups
