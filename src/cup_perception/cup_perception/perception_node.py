@@ -54,7 +54,7 @@ def view_box(node):
 
 def cups_to_msg(cups, table_z, header) -> CupArray:
     """Detector output -> CupArray (shared with tools/fake_cups.py)."""
-    out = CupArray(header=header, table_z=float(table_z))
+    out = CupArray(header=header, table_z=float(table_z), num_cups=len(cups))
     for c in cups:
         out.cups.append(Cup(
             state=STATE_TO_MSG.get(c.state, Cup.UNKNOWN),

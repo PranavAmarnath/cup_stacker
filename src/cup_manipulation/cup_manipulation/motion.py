@@ -80,13 +80,13 @@ class Motion:
                 if self._js is not None:
                     return self._js
             time.sleep(0.02)
-        raise RuntimeError('No /joint_states. Is the UR driver running and enable_comms on?')
+        raise RuntimeError('No /joint_states. Check the UR driver and enable_comms')
 
     def wait_for_servers(self, timeout=10.0):
         for cli, name in [(self.ik_cli, '/compute_ik'), (self.plan_cli, '/plan_kinematic_path'),
                           (self.cart_cli, '/compute_cartesian_path')]:
             if not cli.wait_for_service(timeout_sec=timeout):
-                raise RuntimeError(f'{name} not available. Is MoveIt running?')
+                raise RuntimeError(f'{name} not available. Make sure MoveIt is running.')
 
     def switch_to_trajectory_controller(self):
         """After freedrive, the trajectory controller may be inactive (Lab 3/5)."""

@@ -20,9 +20,9 @@
     # y 0.39..0.98; cup tops (12 cm): x -0.28..0.60, y 0.44..0.93. Boxes stay ~5 cm inside.
     # Cups are scattered inside the workspace; the stack goes in the stack zone (keep them apart).
     workspace_x_min: -0.27
-    workspace_x_max: 0.30
+    workspace_x_max: 0.34
     workspace_y_min: 0.60
-    workspace_y_max: 0.82
+    workspace_y_max: 0.87
     # Stack: by default the robot starts it on the empty table at stack_x/stack_y (tape a mark
     # there, keep it clear) and counts its height. Cups inside the stack zone are never picked.
     # detect_stack: true finds it in the point cloud instead (position, height, cup count each
@@ -84,7 +84,7 @@
     # it hangs, or the nearest free spot inside the workspace), then stack it on a later pass as
     # an upright cup. right_and_stack = carry it straight to the stack (same place as upright cups).
     toppled_mode: right_in_place
-    velocity_scale: 0.2
+    velocity_scale: 0.4
     trajectory_controller: scaled_joint_trajectory_controller   # joint_trajectory_controller in sim
     settle_time: 1.0              # wait after stopping before trusting /cups
     min_confidence: 0.0
