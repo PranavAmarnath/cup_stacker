@@ -38,12 +38,18 @@ Move the arm to the scan pose (`phase:=scan_pose`, below) and mark **G** = the s
 straight below the fingers (robot (0.14, 0.56)). Directions are as seen standing at the
 workstation facing the robot (the camera mount points at you).
 
+Workspace is y 0.60–0.82 (cup centers 0.65–0.77): **one row, ~4 cups**, ≥ 15 cm apart center to
+center. Layout tested in the simulator (2 toppled + 2 upright, 4/4 stacked):
+
 | What | Where, from G | Robot coords (x, y) |
 |---|---|---|
-| Stack mark (tape; keep clear, robot starts the stack here) | **31 cm to your left**, level with G | (0.45, 0.56) |
-| Upright cups | from 35 cm to your right to 10 cm to your left; from 5 cm behind G to 20 cm toward you | x −0.21…0.24, y 0.51…0.76 |
-| Toppled cups | **16–35 cm to your right**, from 5 cm behind G to 9 cm toward you; opening facing the robot | x −0.21…−0.02, y 0.51…0.65 |
-| Spacing | ≥ 15 cm between cup centers, ≥ 20 cm from the stack mark | |
+| Stack mark (tape; keep clear, robot starts the stack here) | **31 cm to your left**, 10 cm toward you | (0.45, 0.66) |
+| Toppled cup 1, opening facing the robot | 34 cm to your right, 12 cm toward you | (−0.20, 0.68) |
+| Upright cup 1 | 19 cm to your right, 12 cm toward you | (−0.05, 0.68) |
+| Toppled cup 2, opening facing the robot | 5 cm to your right, 12 cm toward you | (0.09, 0.68) |
+| Upright cup 2 | 9 cm to your left, 14 cm toward you | (0.23, 0.70) |
+
+Cups closer than ~15 cm merge into one blob, which is then picked as one upright cup.
 
 The camera sees x −0.28…0.60, y 0.44…0.93 at cup-top height from this pose (Baymax); confirm with checklist step 4.
 
