@@ -398,30 +398,43 @@ class StackTask(Node):
         return None
 
     def _plan_setdown(self, p: PickPlacePlan, g: gg.Grasp, rot_hold: R, lift_f, seed, attached):
-        """right_in_place: put the mouth-up cup down on the table straight below where it hangs.
-        Returns '' if planned, else the reason (for the failure log)."""
-        rim = lift_f + rot_hold.apply(g.cup_offset_tool)
-        x, y = rim[:2]
+        """right_in_place: put the mouth-up cup down upright on the table. First choice: straight
+        below where it hangs, moved inside the workspace if needed (a cup that lay facing the
+        robot near the workspace edge would otherwise land where the camera can't see it). If
+        that spot is blocked (another cup, the stack), try spots 5-10 cm around it. Every spot
+        is checked: inside the workspace, clear of the stack, and IK + collisions with the cup
+        in the gripper. Returns '' if planned, else the reason (for the failure log)."""
+        hang = lift_f + rot_hold.apply(g.cup_offset_tool)
         r = self.cup_rim_r
         x0, x1, y0, y1 = self.ws
-        if not (x0 + r <= x <= x1 - r and y0 + r <= y <= y1 - r):
-            return 'set-down outside camera workspace'
-        if (np.linalg.norm(rim[:2] - self.stack_xy) < 0.12 + r
-                or self._in_zone(rim, self.stack_zone, margin=r)):
-            return 'set-down too close to the stack'
-        f_down = gg.place_fingertip(g, rot_hold, [x, y, self.table_z + self.cup_height
-                                                  + self.release_clearance])
-        pose = g.wrist_pose(self.gripper_model, fingertip=f_down, rot=rot_hold)
-        if self.motion.ik(*pose, seed=seed, attached=attached) is None:   # neighbors, table
-            return 'set-down IK'
+        m = r + 0.02                       # whole cup inside the workspace, 2 cm to spare
+        if x1 - x0 < 2 * m or y1 - y0 < 2 * m:
+            return 'workspace too small to set a cup down'
         a = rot_hold.apply([0, 0, 1])                                     # tool axis (down)
-        p.righting = True
-        p.setdown_pose = pose
-        p.setdown_rim_xy = rim[:2].copy()
-        p.backoff_pose = g.wrist_pose(self.gripper_model, fingertip=f_down - 0.08 * a,
-                                      rot=rot_hold)
-        p.fingertips = [f_down]
-        return ''
+        z_rim = self.table_z + self.cup_height + self.release_clearance
+        reasons = []
+        for dx, dy in [(0, 0), (0, 0.05), (0.05, 0), (-0.05, 0), (0.05, 0.05), (-0.05, 0.05),
+                       (0, 0.10), (0.10, 0), (-0.10, 0), (0, -0.05)]:
+            x = float(np.clip(hang[0] + dx, x0 + m, x1 - m))
+            y = float(np.clip(hang[1] + dy, y0 + m, y1 - m))
+            if (np.linalg.norm(np.array([x, y]) - self.stack_xy) < 0.12 + r
+                    or self._in_zone((x, y), self.stack_zone, margin=r)):
+                reasons.append('stack')
+                continue
+            f_down = gg.place_fingertip(g, rot_hold, [x, y, z_rim])
+            pose = g.wrist_pose(self.gripper_model, fingertip=f_down, rot=rot_hold)
+            if self.motion.ik(*pose, seed=seed, attached=attached) is None:  # neighbors, table
+                reasons.append('IK')
+                continue
+            p.righting = True
+            p.setdown_pose = pose
+            p.setdown_rim_xy = np.array([x, y])
+            p.backoff_pose = g.wrist_pose(self.gripper_model, fingertip=f_down - 0.08 * a,
+                                          rot=rot_hold)
+            p.fingertips = [f_down]
+            return ''
+        return ('no free set-down spot (too close to the stack)' if set(reasons) == {'stack'}
+                else 'no free set-down spot (blocked or out of reach)')
 
     @staticmethod
     def _in_zone(p, zone, margin=0.0) -> bool:
