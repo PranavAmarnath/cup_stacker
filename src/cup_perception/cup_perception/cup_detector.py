@@ -50,7 +50,7 @@ class DetectorParams:
     table_z_prior: float = -0.16          # TABLE_Z for this arm (base_link z of the table)
     table_search: float = 0.04            # look for the table within +/- this of the prior
     x_range: tuple = (-0.30, 0.30)        # workspace (where cups are scattered), base_link
-    y_range: tuple = (0.35, 0.85)
+    y_range: tuple = (0.56, 0.85)
     resolution: float = 0.003             # height-map pixel size (m)
     min_object_height: float = 0.012      # above table to count as "object"
     min_area: float = 0.0015              # m^2, smaller blobs are noise
@@ -225,7 +225,7 @@ def _classify_blob(cnt, hm: HeightMap, table_z: float, p: DetectorParams):
                 # 0.6 was an upright cup with a stretched outline.
                 feats["toppled_conf"] = det.confidence
                 return _upright_pose(cnt, hm, xy, h, h_top, table_z, p, enc_xy, r_enc, feats,
-                                     from_outline=False, conf=det.confidence)   # original score
+                                     from_outline=False, conf=det.confidence)
             spec = next(s for s in p.cup_specs if s.name == det.cup_type)
             if abs(det.length - spec.height) <= p.length_tol * spec.height:
                 return det
