@@ -413,7 +413,7 @@ class StackTask(Node):
         if x1 - x0 < 2 * m or y1 - y0 < 2 * m:
             return 'workspace too small to set a cup down'
         a = rot_hold.apply([0, 0, 1])                                     # tool axis (down)
-        z_rim = self.table_z + self.cup_height + self.release_clearance
+        z_rim = self.table_z + self.cup_height + 0.005
         reasons = []
         for dx, dy in [(0, 0), (0, 0.05), (0.05, 0), (-0.05, 0), (0.05, 0.05), (-0.05, 0.05),
                        (0, 0.10), (0.10, 0), (-0.10, 0), (0, -0.05)]:
@@ -485,7 +485,7 @@ class StackTask(Node):
     def _plan_place(self, p: PickPlacePlan, g: gg.Grasp, rot_hold: R, stack_top, seed,
                     attached=()):
         if stack_top is None:     # first cup: set it down upright on the table (1 cm drop)
-            rel_z = self.table_z + self.cup_height + self.release_clearance
+            rel_z = self.table_z + self.cup_height + 0.005
             above_z = rel_z + 0.05
         else:
             rel_z = gg.release_rim_z(stack_top, self.pitch, self.depth, self.release_clearance)
@@ -614,7 +614,7 @@ class StackTask(Node):
             rot, f = pose
             rim = f + rot.apply(g.cup_offset_tool)
             if gg.held_cup_axis(g, rot)[2] > 0.9:                     # mouth-up
-                rim_z = self.table_z + self.cup_height + self.release_clearance
+                rim_z = self.table_z + self.cup_height + 0.005
                 how = 'upright'
             else:                                                     # still on its side
                 rim_z = target.rim_center.z + self.z_offset + self.release_clearance

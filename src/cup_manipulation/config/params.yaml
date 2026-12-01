@@ -55,7 +55,7 @@
     # that: for top-down picks 0.160/-0.070 behaves exactly like Lab 5's 0.09/0, and toppled
     # (sideways) grasps get the real length. Verify with README checklist item 2.
     gripper_length: 0.160         # wrist_3_link -> finger ends
-    perception_z_offset: -0.079   # added to every perceived height (0.0 in the simulator). Baymax
+    perception_z_offset: -0.076   # added to every perceived height (0.0 in the simulator). Baymax
                                   # 2026-11-30: fingertips on the table at wrist z -0.049 -> real
                                   # table -0.209; perceived -0.141. Redo per arm.
     gripper_width: 0.075          # body width for the collision box
@@ -96,9 +96,10 @@
 
     # Fixed lab obstacles (Lab 5 obstacles.yaml), base_link. 6 numbers per box:
     # size x y z, center x y z. The table is added separately at the measured TABLE_Z.
-    obstacle_names: ["wall", "computer"]
+    obstacle_names: ["wall", "computer", "behind_robot"]
     obstacle_boxes: [2.00, 0.50, 3.00, 0.00, -1.00, 0.50,
-                     0.35, 0.25, 1.00, 0.10, 1.00, 0.02]
+                     0.35, 0.25, 1.00, 0.10, 1.00, 0.02,
+                     2.00, 0.85, 1.40, 0.00, -0.575, 0.45]
 
     # Collision box for the camera mount on wrist_3_link (from Lab 5 obstacles.yaml)
     camera_box_size: [0.10, 0.08, 0.06]

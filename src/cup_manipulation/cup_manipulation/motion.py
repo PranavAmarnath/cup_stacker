@@ -68,7 +68,6 @@ class Motion:
         self._js_lock = threading.Lock()
         node.create_subscription(JointState, '/joint_states', self._on_js, 10, callback_group=cb)
 
-    # ------------------------------------------------------------------ state
     def _on_js(self, msg):
         with self._js_lock:
             self._js = msg
@@ -105,7 +104,7 @@ class Motion:
         if res is None or not res.ok:
             self.log.warn(f'Could not switch to {self.controller}')
 
-    # ------------------------------------------------------------------ planning
+    # Planning with IK
     def ik(self, pos, quat, seed: JointState = None, avoid_collisions=True, attached=()):
         """IK for wrist_3_link at (pos, quat xyzw). Returns JointState or None.
         attached: extra AttachedCollisionObjects (e.g. a cup we will be holding there)."""
@@ -181,7 +180,6 @@ class Motion:
                 return None, 0.0
         return self._slow_down(traj), float(res.fraction)
 
-    # ------------------------------------------------------------------ execution
     def execute(self, traj, timeout=60.0) -> bool:
         if traj is None or len(traj.points) == 0:
             return False
