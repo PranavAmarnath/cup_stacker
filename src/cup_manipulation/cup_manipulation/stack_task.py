@@ -311,6 +311,8 @@ class StackTask(Node):
     # ------------------------------------------------------------------ planning
     def _cup_pose(self, c: Cup) -> gg.CupPose:
         rim = np3(c.rim_center) + np.array([0.0, 0.0, self.z_offset])
+        if c.state == Cup.TOPPLED:
+            rim[2] += 0.015 # Increase the toppled grasp height to avoid collision with cup
         return gg.CupPose(rim, np3(c.axis), c.rim_radius, c.length, STATE_NAMES[c.state])
 
     def _obstacle(self, c: Cup):
