@@ -99,12 +99,12 @@ class StackTask(Node):
         # and its height is counted. true: it is found in the point cloud inside the stack zone
         # every scan (position, height, cup count); stack_x/stack_y are then only the fallback.
         self.detect_stack = bool(dp('detect_stack', False).value)
-        self.stack_zone = (float(dp('stack_zone_x_min', 0.36).value),
+        self.stack_zone = (float(dp('stack_zone_x_min', 0.40).value),
                            float(dp('stack_zone_x_max', 0.56).value),
-                           float(dp('stack_zone_y_min', 0.45).value),
+                           float(dp('stack_zone_y_min', 0.60).value),
                            float(dp('stack_zone_y_max', 0.72).value))
-        self.stack_xy = np.array([float(dp('stack_x', 0.45).value),
-                                  float(dp('stack_y', 0.56).value)])
+        self.stack_xy = np.array([float(dp('stack_x', 0.48).value),
+                                  float(dp('stack_y', 0.66).value)])
         # 0 = no starter cups: if no stack is seen, the first cup starts one at stack_x/stack_y.
         self.stack_count = int(dp('stack_initial_count', 0).value)
         self.stack_top = None          # measured top rim z (None = not seen yet)
@@ -140,8 +140,8 @@ class StackTask(Node):
         if self.toppled_mode not in ('right_in_place', 'right_and_stack'):
             raise ValueError('right_in_place or right_and_stack are the only options')
         
-        self.ws = (float(dp('workspace_x_min', -0.27).value), float(dp('workspace_x_max', 0.30).value),
-                   float(dp('workspace_y_min', 0.45).value), float(dp('workspace_y_max', 0.82).value))
+        self.ws = (float(dp('workspace_x_min', -0.27).value), float(dp('workspace_x_max', 0.34).value),
+                   float(dp('workspace_y_min', 0.60).value), float(dp('workspace_y_max', 0.87).value))
         self.righted_xy = []
         self.settle = float(dp('settle_time', 1.0).value)
         self.scan_joints = list(dp('scan_joints', [0.0]).value)
