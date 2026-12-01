@@ -7,7 +7,8 @@ cup_perception), and serves a fake /toggle_gripper. When the gripper closes, the
 the fingertips goes with the gripper; when it opens, the cup is stacked (over the stack) or put
 back on the table in its new pose (upright if it was turned mouth-up), so recoveries are tested.
 
-scene: "default" (2 upright + 2 toppled) or "random:<n>:<seed>".
+scene: "default" (2 upright + 2 toppled), "random:<n>:<seed>", or an exact layout
+"cups:<state>,<x>,<y>,<yaw>;..." (yaw = direction the opening faces, toppled only).
 """
 from dataclasses import replace
 
@@ -65,6 +66,11 @@ class FakeCups(Node):
         if scene_arg.startswith('random'):
             _, n, seed = (scene_arg.split(':') + ['4', '0'])[:3]
             scene = random_scene(int(n), int(seed), xr, yr)
+        elif scene_arg.startswith('cups:'):     # cups:toppled,-0.1,0.68,-1.7;upright,0.1,0.7,0
+            scene = []
+            for item in scene_arg[5:].split(';'):
+                st, x, y, yaw = item.split(',')
+                scene.append((st.strip(), (float(x), float(y)), float(yaw)))
         else:
             scene = DEFAULT
         stack = [('stack', tuple(self.stack_xy), n_stack)] if n_stack > 0 else []

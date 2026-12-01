@@ -21,7 +21,7 @@ def test_table_height(tz):
 
 def test_upright_pose():
     pts = make_scene([('upright', (-0.12, 0.55), 0)], table_z=TZ)
-    cups, _, _ = detect_cups(pts, DetectorParams())
+    cups, _, _ = detect_cups(pts, DetectorParams(y_range=(0.35, 0.85)))
     assert len(cups) == 1
     c = cups[0]
     rim, _ = true_pose(SOLO_16OZ, 'upright', (-0.12, 0.55), 0, TZ)
@@ -35,7 +35,7 @@ def test_upright_pose():
 def test_toppled_direction_and_rim(yaw):
     xy = (0.05, 0.6)
     pts = make_scene([('toppled', xy, yaw)], table_z=TZ, seed=int(yaw * 10) % 7)
-    cups, _, _ = detect_cups(pts, DetectorParams())
+    cups, _, _ = detect_cups(pts, DetectorParams(y_range=(0.35, 0.85)))
     assert len(cups) == 1
     c = cups[0]
     rim, axis = true_pose(SOLO_16OZ, 'toppled', xy, yaw, TZ)
@@ -50,7 +50,7 @@ def test_mixed_scene_and_wrong_table_prior():
              ('toppled', (0.18, 0.5), 1.0), ('toppled', (-0.1, 0.72), -2.0),
              ('upright', (0.15, 0.75), 0)]
     pts = make_scene(scene, table_z=-0.17)
-    cups, tz, _ = detect_cups(pts, DetectorParams(table_z_prior=-0.155))
+    cups, tz, _ = detect_cups(pts, DetectorParams(table_z_prior=-0.155, y_range=(0.35, 0.85)))
     assert abs(tz + 0.17) < 0.003
     assert len(cups) == len(scene)
     for state, xy, _ in scene:
@@ -64,7 +64,7 @@ def test_merged_blob_is_not_picked():
                              DetectorParams(unknown_as_upright=False))
     assert all(c.state == UNKNOWN for c in cups)
     # Default: unknown blobs are reported as upright with confidence 0.5 (user's choice).
-    cups, _, _ = detect_cups(make_scene(scene, table_z=TZ), DetectorParams())
+    cups, _, _ = detect_cups(make_scene(scene, table_z=TZ), DetectorParams(y_range=(0.35, 0.85)))
     assert all(c.state == UPRIGHT and c.confidence == 0.5 for c in cups)
 
 

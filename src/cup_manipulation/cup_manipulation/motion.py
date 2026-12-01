@@ -82,11 +82,15 @@ class Motion:
             time.sleep(0.02)
         raise RuntimeError('No /joint_states. Is the UR driver running and enable_comms on?')
 
-    def wait_for_servers(self, timeout=10.0):
+    def wait_for_servers(self, timeout=120.0):
+        # Launched together with MoveIt (bringup), so MoveIt may still be starting up.
+        end = time.monotonic() + timeout
         for cli, name in [(self.ik_cli, '/compute_ik'), (self.plan_cli, '/plan_kinematic_path'),
                           (self.cart_cli, '/compute_cartesian_path')]:
-            if not cli.wait_for_service(timeout_sec=timeout):
-                raise RuntimeError(f'{name} not available. Is MoveIt running?')
+            while not cli.wait_for_service(timeout_sec=5.0):
+                if time.monotonic() > end:
+                    raise RuntimeError(f'{name} not available. Is MoveIt running?')
+                self.log.info(f'Waiting for MoveIt ({name})...')
 
     def switch_to_trajectory_controller(self):
         """After freedrive, the trajectory controller may be inactive (Lab 3/5)."""

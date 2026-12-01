@@ -28,7 +28,7 @@ def test_pinch_lands_on_rim_wall():
     jaw_err, axis_err = [], []
     for trial in range(15):
         scene = _scene(rng)
-        cups, _, _ = detect_cups(make_scene(scene, table_z=TZ, seed=trial), DetectorParams())
+        cups, _, _ = detect_cups(make_scene(scene, table_z=TZ, seed=trial), DetectorParams(y_range=(0.35, 0.85)))
         for state, xy, yaw in scene:
             c = min(cups, key=lambda c: np.linalg.norm(c.footprint_xy - np.array(xy)))
             assert c.state == state
