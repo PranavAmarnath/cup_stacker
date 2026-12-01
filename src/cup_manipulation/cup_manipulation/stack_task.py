@@ -131,15 +131,15 @@ class StackTask(Node):
             f'Grasp: finger ends {self.depth * 1000:.1f} mm below the rim, pad top '
             f'{(self.depth - pad_h - lip_h) * 1000:.1f} mm below the lip, aimed '
             f'{self.pinch_inset * 1000:.1f} mm inside the rim radius (at the wall)')
+        
         self.standoff = float(dp('pregrasp_standoff', 0.08).value)
         self.carry_height = float(dp('carry_height', 0.30).value)
         self.release_clearance = float(dp('release_clearance', 0.01).value)
         self.min_conf = float(dp('min_confidence', 0.3).value)
-        # Toppled cups: right_in_place = turn mouth-up and set down where they are, then stack
-        # them later as ordinary upright cups; right_and_stack = carry straight to the stack.
         self.toppled_mode = str(dp('toppled_mode', 'right_in_place').value)
         if self.toppled_mode not in ('right_in_place', 'right_and_stack'):
-            raise ValueError('toppled_mode must be right_in_place or right_and_stack')
+            raise ValueError('right_in_place or right_and_stack are the only options')
+        
         self.ws = (float(dp('workspace_x_min', -0.27).value), float(dp('workspace_x_max', 0.30).value),
                    float(dp('workspace_y_min', 0.45).value), float(dp('workspace_y_max', 0.82).value))
         self.righted_xy = []
@@ -156,7 +156,6 @@ class StackTask(Node):
                           for i, n in enumerate(names)]
         vel = float(dp('velocity_scale', 0.2).value)
         starts_open = bool(dp('gripper_starts_open', True).value)
-        # Testing only: name of an execute() step (e.g. "to stack") to fail once on purpose.
         self.test_fail_step = str(dp('test_fail_step', '').value)
 
         # scaled_joint_trajectory_controller on the real arm; joint_trajectory_controller for
@@ -311,7 +310,9 @@ class StackTask(Node):
     # ------------------------------------------------------------------ planning
     def _cup_pose(self, c: Cup) -> gg.CupPose:
         rim = np3(c.rim_center) + np.array([0.0, 0.0, self.z_offset])
-        if c.state == Cup.TOPPLED:
+        if c.state == Cup.UPRIGHT:
+            rim[2] = self.table_z + self.cup_height
+        elif c.state == Cup.TOPPLED:
             rim[2] += 0.015 # Increase the toppled grasp height to avoid collision with cup
         return gg.CupPose(rim, np3(c.axis), c.rim_radius, c.length, STATE_NAMES[c.state])
 
@@ -413,7 +414,7 @@ class StackTask(Node):
         if x1 - x0 < 2 * m or y1 - y0 < 2 * m:
             return 'workspace too small to set a cup down'
         a = rot_hold.apply([0, 0, 1])                                     # tool axis (down)
-        z_rim = self.table_z + self.cup_height + 0.005
+        z_rim = self.table_z + self.cup_height + self.release_clearance
         reasons = []
         for dx, dy in [(0, 0), (0, 0.05), (0.05, 0), (-0.05, 0), (0.05, 0.05), (-0.05, 0.05),
                        (0, 0.10), (0.10, 0), (-0.10, 0), (0, -0.05)]:
@@ -485,7 +486,7 @@ class StackTask(Node):
     def _plan_place(self, p: PickPlacePlan, g: gg.Grasp, rot_hold: R, stack_top, seed,
                     attached=()):
         if stack_top is None:     # first cup: set it down upright on the table (1 cm drop)
-            rel_z = self.table_z + self.cup_height + 0.005
+            rel_z = self.table_z + self.cup_height + self.release_clearance
             above_z = rel_z + 0.05
         else:
             rel_z = gg.release_rim_z(stack_top, self.pitch, self.depth, self.release_clearance)
@@ -614,7 +615,7 @@ class StackTask(Node):
             rot, f = pose
             rim = f + rot.apply(g.cup_offset_tool)
             if gg.held_cup_axis(g, rot)[2] > 0.9:                     # mouth-up
-                rim_z = self.table_z + self.cup_height + 0.005
+                rim_z = self.table_z + self.cup_height + self.release_clearance
                 how = 'upright'
             else:                                                     # still on its side
                 rim_z = target.rim_center.z + self.z_offset + self.release_clearance
