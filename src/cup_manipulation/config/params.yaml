@@ -22,7 +22,7 @@
     workspace_x_min: -0.27
     workspace_x_max: 0.34
     workspace_y_min: 0.60
-    workspace_y_max: 0.87
+    workspace_y_max: 0.95 # 0.87
     # Stack: by default the robot starts it on the empty table at stack_x/stack_y (tape a mark
     # there, keep it clear) and counts its height. Cups inside the stack zone are never picked.
     # detect_stack: true finds it in the point cloud instead (position, height, cup count each
