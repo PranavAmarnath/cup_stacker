@@ -33,7 +33,7 @@ from visualization_msgs.msg import Marker, MarkerArray
 
 from cup_interfaces.msg import Cup, CupArray
 from cup_manipulation import grasp_geometry as gg
-from cup_manipulation.motion import Gripper, Motion, make_pose, np3
+from cup_manipulation.motion import Gripper, Motion, make_pose, nearest_equivalent, np3
 from cup_manipulation.scene import Scene, held_cup_object
 
 ARM_JOINTS = ['shoulder_pan_joint', 'shoulder_lift_joint', 'elbow_joint',
@@ -228,7 +228,7 @@ class StackTask(Node):
         picked, righted, table_set, just_stacked = 0, 0, False, False
         while rclpy.ok():
             if (picked > 0 or righted > 0) and not self.dry_run:
-                m.move_joints(scan)
+                m.move_joints(self._scan_near())
             arr = self.fresh_cups()
             if arr is None:
                 self.get_logger().error('No fresh /cups. Is cup_perception running?')
@@ -291,7 +291,7 @@ class StackTask(Node):
             if self.max_cups and picked >= self.max_cups:
                 break
         if not self.dry_run:
-            m.move_joints(scan)
+            m.move_joints(self._scan_near())
         self.get_logger().info(f'Finished: {picked} cup(s) stacked'
                                + (f', {righted} righted in place.' if righted else '.'))
 
@@ -415,16 +415,26 @@ class StackTask(Node):
                 self.get_logger().info(
                     f'Planned righting toppled cup at {np.round(cup.rim_center, 3)}, '
                     f'pinch {np.round(p.grasp.fingertip, 3)}, set down upright at '
-                    f'{np.round(p.setdown_rim_xy, 3)} (largest joint turn {turn:.0f} deg)')
+                    f'{np.round(p.setdown_rim_xy, 3)} (largest joint turn {turn:.0f} deg: '
+                    f'{p.worst_turn})')
             else:
                 self.get_logger().info(
                     f'Planned {cup.state} cup at {np.round(cup.rim_center, 3)}, '
-                    f'pinch {np.round(p.grasp.fingertip, 3)} (largest joint turn {turn:.0f} deg)')
+                    f'pinch {np.round(p.grasp.fingertip, 3)} (largest joint turn {turn:.0f} deg: '
+                    f'{p.worst_turn})')
             return p
         self.get_logger().warn(f'No reachable grasp for {cup.state} cup at '
                                f'{np.round(cup.rim_center, 3)} ({len(cands)} candidates; '
                                f'failed at: {fails})')
         return None
+
+    def _scan_near(self, ref=None) -> JointState:
+        """The scan pose written with each joint's angle (q or q +- 2 pi, same physical pose)
+        nearest the arm's current angles (or ref's), so returning to it never spins a joint a
+        full turn: e.g. wrist_3 at +2.1 after a toppled cup goes to +3.14, not back to -3.14."""
+        ref = ref if ref is not None else self.motion.joint_state()
+        js = JointState(name=list(self.scan_js.name), position=list(self.scan_js.position))
+        return nearest_equivalent(js, ref)
 
     def _joint_cost(self, p: PickPlacePlan, seed):
         """(largest single-joint turn between consecutive poses, total joint travel) over
@@ -432,11 +442,17 @@ class StackTask(Node):
         def vec(js):
             d = dict(zip(js.name, js.position))
             return np.array([d[n] for n in ARM_JOINTS])
-        seq = [seed, p.pregrasp_js, p.lift_js, p.reorient_js,
-               p.setdown_js if p.righting else p.above_stack_js, self.scan_js or seed]
-        q = [vec(js) for js in seq if js is not None]
-        steps = [np.abs(b - a) for a, b in zip(q[:-1], q[1:])]
-        return (float(max(st.max() for st in steps)), float(sum(st.sum() for st in steps)))
+        seq = [('scan', seed), ('pre-grasp', p.pregrasp_js), ('lift', p.lift_js),
+               ('mouth-up', p.reorient_js),
+               ('set-down' if p.righting else 'stack', p.setdown_js if p.righting
+                else p.above_stack_js)]
+        last = [js for _, js in seq if js is not None][-1]
+        seq.append(('scan', self._scan_near(last) if self.scan_js is not None else seed))
+        seq = [(n, vec(js)) for n, js in seq if js is not None]
+        steps = [(f'{a[0]}->{b[0]}', np.abs(b[1] - a[1])) for a, b in zip(seq[:-1], seq[1:])]
+        name, worst = max(steps, key=lambda st: st[1].max())
+        p.worst_turn = f'{ARM_JOINTS[int(np.argmax(worst))]} {name}'
+        return (float(worst.max()), float(sum(st.sum() for _, st in steps)))
 
     def _plan_setdown(self, p: PickPlacePlan, g: gg.Grasp, rot_hold: R, lift_f, seed, attached):
         """right_in_place: put the mouth-up cup down upright on the table. First choice: straight
@@ -677,7 +693,7 @@ class StackTask(Node):
         """Back off safely: open, go up, return to the scan pose."""
         self.gripper.open()
         self.scene.detach_cup()
-        if not self.motion.move_joints(scan):
+        if not self.motion.move_joints(self._scan_near()):
             self.get_logger().error('Could not return to scan pose. Freedrive the arm and restart.')
 
     def _mark_failed(self, c: Cup, n_seen: int):
