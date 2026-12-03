@@ -52,8 +52,7 @@ class DetectorParams:
     x_range: tuple = (-0.30, 0.30)        # workspace (where cups are scattered), base_link
     y_range: tuple = (0.56, 0.85)
     resolution: float = 0.003             # height-map pixel size (m)
-    min_object_height: float = 0.03       # above table to count as "object" (3 cm: below the
-                                          # lowest part of a lying cup, above low clutter/smear)
+    min_object_height: float = 0.012      # above table to count as "object"
     min_area: float = 0.0015              # m^2, smaller blobs are noise
     max_area: float = 0.020               # m^2, bigger blobs are merged cups / junk
     round_fill: float = 0.70              # blob area / enclosing-circle area above this = round
@@ -61,9 +60,6 @@ class DetectorParams:
     length_tol: float = 0.30              # toppled blob length must be within 30% of a cup height
     toppled_min_confidence: float = 0.85  # "toppled" with less taper confidence = upright (Baymax)
     unknown_as_upright: bool = True       # report blobs that fit neither as upright (conf 0.5)
-    view_pad: float = 0.06                # look this far past x_range/y_range (edge padding)
-    split_prominence: float = 0.02        # a cup top rises this far above the valley to the next
-    split_min_seed: float = 0.0004        # m^2: smaller high patches are noise, not a cup top
     cup_specs: list = field(default_factory=lambda: [SOLO_16OZ])
 
 
@@ -165,21 +161,12 @@ def _nearest_spec(specs, rim_radius=None, length=None):
 # Main entry point
 # ----------------------------------------------------------------------------
 def detect_cups(points: np.ndarray, params: DetectorParams):
-    """points: (N, 3) in base_link. Returns (list[CupDetection], table_z, HeightMap).
-
-    Edge padding: the height map covers x_range/y_range plus view_pad on every side, so a cup
-    centered inside the area but overhanging its edge is seen whole. Only cups whose center is
-    inside x_range/y_range are reported; blobs cut off by the padded map's edge are dropped.
-    Touching cups: blobs are split at their rims (see _split_blob) before classification.
-    """
+    """points: (N, 3) in base_link. Returns (list[CupDetection], table_z, HeightMap)."""
     table_z = estimate_table_z(points, params.table_z_prior, params.table_search)
     if table_z is None:
         table_z = params.table_z_prior
 
-    pad = params.view_pad
-    hm = make_height_map(points, table_z,
-                         (params.x_range[0] - pad, params.x_range[1] + pad),
-                         (params.y_range[0] - pad, params.y_range[1] + pad), params.resolution)
+    hm = make_height_map(points, table_z, params.x_range, params.y_range, params.resolution)
     mask = (hm.h > params.min_object_height).astype(np.uint8)
     k = np.ones((3, 3), np.uint8)
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, k, iterations=1)  # fill depth dropouts
@@ -187,101 +174,15 @@ def detect_cups(points: np.ndarray, params: DetectorParams):
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
 
     px_area = params.resolution ** 2
-    ny, nx = hm.h.shape
     cups = []
-    for blob in contours:
-        if cv2.contourArea(blob) * px_area < params.min_area:
+    for cnt in contours:
+        area = cv2.contourArea(cnt) * px_area
+        if not (params.min_area <= area <= params.max_area):
             continue
-        x, y, w, h = cv2.boundingRect(blob)
-        if x <= 1 or y <= 1 or x + w >= nx - 1 or y + h >= ny - 1:
-            continue                       # cut off by the edge of the padded view: never pick
-        for cnt in _split_blob(blob, hm, params):
-            area = cv2.contourArea(cnt) * px_area
-            if not (params.min_area <= area <= params.max_area):
-                continue
-            det = _classify_blob(cnt, hm, table_z, params)
-            if det is None:
-                continue
-            cx, cy = det.footprint_xy
-            if not (params.x_range[0] <= cx <= params.x_range[1]
-                    and params.y_range[0] <= cy <= params.y_range[1]):
-                continue                   # center in the padding, outside the area
+        det = _classify_blob(cnt, hm, table_z, params)
+        if det is not None:
             cups.append(det)
     return cups, table_z, hm
-
-
-def _split_blob(blob, hm: HeightMap, p: DetectorParams):
-    """Split a blob of touching cups at their rims. Returns a list of contours (one per cup).
-
-    Each cup's top is its own high dome (an upright cup's rim ring at ~12 cm, a lying cup's top
-    ridge at ~10 cm). The depth camera's edge smear that bridges two cups slopes down from the
-    rims to the table, so there is always a valley between the tops. Seeds = domes at least
-    split_prominence above their valley; seeds whose pixels fit one cup's rim circle are joined
-    (a rim seen as broken arcs). With two or more seeds the blob is divided by a watershed on the
-    height map, which cuts along the valleys. One seed (the usual case): blob unchanged.
-    """
-    region = np.zeros(hm.h.shape, np.uint8)
-    cv2.drawContours(region, [blob], -1, 1, thickness=-1)
-    h = np.where(region > 0, hm.h, 0.0).astype(np.float32)
-    peak = float(np.percentile(h[region > 0], 98))
-    if peak <= p.min_object_height:
-        return [blob]
-    # Seeds = every dome that rises at least split_prominence above the valley separating it
-    # from the next dome (h-maxima: grayscale reconstruction of h - d under h). A cup's top
-    # stands clear of the edge smear between cups; noise bumps don't.
-    pr = p.split_prominence
-    d = 2.0 * pr
-    rec = np.clip(h - d, 0, None)
-    k3 = np.ones((3, 3), np.uint8)
-    for _ in range(1000):
-        nxt = np.minimum(cv2.dilate(rec, k3), h)
-        if np.array_equal(nxt, rec):
-            break
-        rec = nxt
-    # h - rec at a dome's top = min(its prominence over the valley, d): keep the band within pr
-    # of each top whose prominence exceeds pr.
-    top = (((h - rec) > pr) & (region > 0)).astype(np.uint8)
-    n, labels, stats, _ = cv2.connectedComponentsWithStats(top, connectivity=8)
-    min_px = p.split_min_seed / (p.resolution ** 2)
-    seeds = [i for i in range(1, n) if stats[i, cv2.CC_STAT_AREA] >= min_px]
-    if len(seeds) < 2:
-        return [blob]
-
-    # Join seeds that are arcs of one rim: their pixels together fit one cup's rim circle.
-    r_cup = max(s.rim_radius for s in p.cup_specs)
-    groups = [[i] for i in seeds]
-    merged = True
-    while merged and len(groups) > 1:
-        merged = False
-        for a in range(len(groups)):
-            for b in range(a + 1, len(groups)):
-                rows, cols = np.nonzero(np.isin(labels, groups[a] + groups[b]))
-                xy = hm.px_to_xy(cols, rows)
-                c, r = fit_circle(xy)
-                resid = float(np.mean(np.abs(np.linalg.norm(xy - c, axis=1) - r)))
-                if abs(r - r_cup) < 0.2 * r_cup and resid < 0.006:
-                    groups[a] += groups.pop(b)
-                    merged = True
-                    break
-            if merged:
-                break
-    if len(groups) < 2:
-        return [blob]
-
-    # Watershed on inverted height: floods from each top, boundaries form in the low valleys.
-    markers = np.zeros(hm.h.shape, np.int32)
-    markers[region == 0] = len(groups) + 1                               # outside the blob
-    for k, g in enumerate(groups, start=1):
-        markers[np.isin(labels, g)] = k
-    img = np.clip(255.0 * (1.0 - h / max(peak, 1e-6)), 0, 255).astype(np.uint8)
-    cv2.watershed(cv2.cvtColor(img, cv2.COLOR_GRAY2BGR), markers)
-    out = []
-    for k in range(1, len(groups) + 1):
-        part = ((markers == k) & (region > 0)).astype(np.uint8)
-        cs, _ = cv2.findContours(part, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
-        if cs:
-            out.append(max(cs, key=cv2.contourArea))
-    return out or [blob]
 
 
 def _classify_blob(cnt, hm: HeightMap, table_z: float, p: DetectorParams):
@@ -430,10 +331,7 @@ def _toppled_pose(xy, h, table_z, p, cnt, enc_xy, r_enc, feats, n_bins=12):
     axis = np.array([u_xy[0] * np.cos(beta), u_xy[1] * np.cos(beta), np.sin(beta)])
     rim_xy = mean + u_xy * rim_ext + e2 * float(np.mean(t_mid[idx]))
     # Step back from the outermost points by the rim's tilt so we land on the rim plane center.
-    # The rim leans by beta, so its outermost point is its lowest; only the part above
-    # min_object_height is in the blob (w_min: lowest visible point, -1 = rim bottom).
-    w_min = float(np.clip(p.min_object_height / (rim_r * np.cos(beta)) - 1.0, -1.0, 1.0))
-    rim_xy = rim_xy + u_xy * rim_r * np.sin(beta) * w_min
+    rim_xy = rim_xy - u_xy * rim_r * np.sin(beta)
     rim_z = table_z + rim_r * np.cos(beta)
 
     # Confidence: how clearly one end is bigger, relative to the expected taper.
