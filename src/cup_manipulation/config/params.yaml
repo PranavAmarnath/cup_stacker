@@ -22,17 +22,18 @@
     workspace_x_min: -0.27
     workspace_x_max: 0.34
     workspace_y_min: 0.60
-    workspace_y_max: 0.95 # 0.87
+    workspace_y_max: 0.87         # far edge (toward you); camera sees cup tops to ~0.93
     # Stack: by default the robot starts it on the empty table at stack_x/stack_y (tape a mark
     # there, keep it clear) and counts its height. Cups inside the stack zone are never picked.
     # detect_stack: true finds it in the point cloud instead (position, height, cup count each
     # scan; any starter cups anywhere in the zone). Off for now to keep things simple.
     detect_stack: false
-    stack_zone_x_min: 0.36
+    stack_zone_x_min: 0.40
     stack_zone_x_max: 0.56
     stack_zone_y_min: 0.60
     stack_zone_y_max: 0.72
-    stack_x: 0.45                 # where the first cup is set down (31 cm left of the gripper at the scan pose)
+    stack_x: 0.48                 # where the first cup is set down (34 cm left of the gripper at the
+                                  # scan pose). ~0.48 is the reach limit at y 0.66.
     stack_y: 0.66
     stack_initial_count: 0        # 0 = start empty; N = N cups already there
 

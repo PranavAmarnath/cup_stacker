@@ -56,8 +56,8 @@ class FakeCups(Node):
         yr = (float(dp('workspace_y_min', 0.45).value), float(dp('workspace_y_max', 0.82).value))
         view_x, view_y = view_box(self)
         # The "real" stack, deliberately not at stack_x/stack_y, so the task has to find it.
-        self.stack_xy = np.array([float(dp('fake_stack_x', 0.46).value),
-                                  float(dp('fake_stack_y', 0.58).value)])
+        self.stack_xy = np.array([float(dp('fake_stack_x', 0.48).value),
+                                  float(dp('fake_stack_y', 0.66).value)])
         n_stack = int(dp('fake_stack_count', 0).value)
         self.pitch = float(dp('nest_pitch', 0.0065).value)
         self.gripper_length = float(dp('gripper_length', 0.160).value)
