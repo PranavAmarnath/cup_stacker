@@ -97,9 +97,11 @@
 
     # Fixed lab obstacles (Lab 5 obstacles.yaml), base_link. 6 numbers per box:
     # size x y z, center x y z. The table is added separately at the measured TABLE_Z.
-    obstacle_names: ["wall", "computer", "behind_robot"]
+    # "computer" box (Lab 5) commented out: the real computer is off to the side. To restore it,
+    # add "computer" to obstacle_names (second) and this row to obstacle_boxes (second row):
+    #                0.35, 0.25, 1.00, 0.10, 1.00, 0.02,
+    obstacle_names: ["wall", "behind_robot"]
     obstacle_boxes: [2.00, 0.50, 3.00, 0.00, -1.00, 0.50,
-                     0.35, 0.25, 1.00, 0.10, 1.00, 0.02,
                      2.00, 0.85, 1.40, 0.00, -0.575, 0.45]
 
     # Collision box for the camera mount on wrist_3_link (from Lab 5 obstacles.yaml)
