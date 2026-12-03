@@ -66,6 +66,7 @@ class PickPlacePlan:
         self.release_pose = None
         self.righting = False         # toppled_mode right_in_place: set down upright, no stack
         self.setdown_pose = None
+        self.setdown_js = None
         self.setdown_rim_xy = None
         self.backoff_pose = None
         self.fingertips = []          # for RViz
@@ -136,6 +137,8 @@ class StackTask(Node):
         self.carry_height = float(dp('carry_height', 0.30).value)
         self.release_clearance = float(dp('release_clearance', 0.01).value)
         self.min_conf = float(dp('min_confidence', 0.3).value)
+        # Upright plans are taken once no joint turns more than this in one move (rad).
+        self.max_joint_turn = float(dp('max_joint_turn', 3.5).value)
         self.toppled_mode = str(dp('toppled_mode', 'right_in_place').value)
         if self.toppled_mode not in ('right_in_place', 'right_and_stack'):
             raise ValueError('right_in_place or right_and_stack are the only options')
@@ -143,6 +146,7 @@ class StackTask(Node):
         self.ws = (float(dp('workspace_x_min', -0.27).value), float(dp('workspace_x_max', 0.34).value),
                    float(dp('workspace_y_min', 0.60).value), float(dp('workspace_y_max', 0.87).value))
         self.righted_xy = []
+        self.scan_js = None
         self.settle = float(dp('settle_time', 1.0).value)
         self.scan_joints = list(dp('scan_joints', [0.0]).value)
         self.camera_box = (list(dp('camera_box_size', [0.10, 0.08, 0.06]).value),
@@ -215,6 +219,7 @@ class StackTask(Node):
             self.get_logger().info('At the scan pose.')
             return
         scan = self._scan_pose()
+        self.scan_js = scan
         self.scene.setup_static(self.table_z, self.gripper_model.length, self.gripper_width,
                                 self.camera_box, self.obstacles)
         if not self.dry_run:
@@ -342,9 +347,21 @@ class StackTask(Node):
                 'Camera mount cannot point up for this sideways grasp. Check jaw_axis_angle_deg '
                 'and camera_xyz (the mount direction).')
         fails = {}
+        best = None
 
         def fail(step):
             fails[step] = fails.get(step, 0) + 1
+
+        def consider(p):
+            """Keep the plan whose joints turn least. Returns True to stop searching: an upright
+            plan with no joint turning more than max_joint_turn in one move is taken at once;
+            toppled cups compare all their (few) options, since the side grab and the mouth-up
+            turn can push wrist_3 to its +-2 pi limit and force a full-turn spin and unwind."""
+            nonlocal best
+            p.joint_cost = self._joint_cost(p, seed)
+            if best is None or p.joint_cost < best.joint_cost:
+                best = p
+            return cup.state == 'upright' and p.joint_cost[0] <= self.max_joint_turn
 
         for g in cands:
             p = PickPlacePlan()
@@ -381,24 +398,45 @@ class StackTask(Node):
                         fail(why)
                         continue
                     p.fingertips = [g.pregrasp, g.fingertip, lift_f] + p.fingertips
-                    self.get_logger().info(
-                        f'Planned righting toppled cup at {np.round(cup.rim_center, 3)}, '
-                        f'pinch {np.round(g.fingertip, 3)}, set down upright at '
-                        f'{np.round(p.setdown_rim_xy, 3)}')
-                    return p
+                    if consider(p):
+                        break
+                    continue
             place_seed = p.reorient_js if p.reorient_js is not None else lift_js
             if not self._plan_place(p, g, rot_hold, stack_top, seed=place_seed, attached=held):
                 fail('stack IK')
+                continue
+            p.fingertips = [g.pregrasp, g.fingertip, lift_f]
+            if consider(p):
+                break
+        if best is not None:
+            p = best
+            turn = np.degrees(p.joint_cost[0])
+            if p.righting:
+                self.get_logger().info(
+                    f'Planned righting toppled cup at {np.round(cup.rim_center, 3)}, '
+                    f'pinch {np.round(p.grasp.fingertip, 3)}, set down upright at '
+                    f'{np.round(p.setdown_rim_xy, 3)} (largest joint turn {turn:.0f} deg)')
             else:
-                p.fingertips = [g.pregrasp, g.fingertip, lift_f]
                 self.get_logger().info(
                     f'Planned {cup.state} cup at {np.round(cup.rim_center, 3)}, '
-                    f'pinch {np.round(g.fingertip, 3)}')
-                return p
+                    f'pinch {np.round(p.grasp.fingertip, 3)} (largest joint turn {turn:.0f} deg)')
+            return p
         self.get_logger().warn(f'No reachable grasp for {cup.state} cup at '
                                f'{np.round(cup.rim_center, 3)} ({len(cands)} candidates; '
                                f'failed at: {fails})')
         return None
+
+    def _joint_cost(self, p: PickPlacePlan, seed):
+        """(largest single-joint turn between consecutive poses, total joint travel) over
+        scan -> pre-grasp -> lift -> mouth-up -> set-down / above stack -> scan."""
+        def vec(js):
+            d = dict(zip(js.name, js.position))
+            return np.array([d[n] for n in ARM_JOINTS])
+        seq = [seed, p.pregrasp_js, p.lift_js, p.reorient_js,
+               p.setdown_js if p.righting else p.above_stack_js, self.scan_js or seed]
+        q = [vec(js) for js in seq if js is not None]
+        steps = [np.abs(b - a) for a, b in zip(q[:-1], q[1:])]
+        return (float(max(st.max() for st in steps)), float(sum(st.sum() for st in steps)))
 
     def _plan_setdown(self, p: PickPlacePlan, g: gg.Grasp, rot_hold: R, lift_f, seed, attached):
         """right_in_place: put the mouth-up cup down upright on the table. First choice: straight
@@ -426,9 +464,11 @@ class StackTask(Node):
                 continue
             f_down = gg.place_fingertip(g, rot_hold, [x, y, z_rim])
             pose = g.wrist_pose(self.gripper_model, fingertip=f_down, rot=rot_hold)
-            if self.motion.ik(*pose, seed=seed, attached=attached) is None:  # neighbors, table
+            js = self.motion.ik(*pose, seed=seed, attached=attached)          # neighbors, table
+            if js is None:
                 reasons.append('IK')
                 continue
+            p.setdown_js = js
             p.righting = True
             p.setdown_pose = pose
             p.setdown_rim_xy = np.array([x, y])
