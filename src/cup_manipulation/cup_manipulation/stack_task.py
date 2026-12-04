@@ -1,6 +1,6 @@
 """Cup stacking task node.
 
-Loop:  look (scan pose) -> pick the farthest allowed cup -> carry -> nest on the stack -> look
+Loop:  look (scan pose) -> pick the allowed cup closest to the stack -> carry -> nest on the stack -> look
 Re-detecting after every cup makes it closed-loop: knocked or missed cups get picked up again.
 
 Phases (the `phase` parameter, by name or number, matching the project plan):
@@ -256,9 +256,11 @@ class StackTask(Node):
                 self._dry_run(targets, cups)
                 return
 
-            # Upright cups first (clears obstacles around the toppled ones), then farthest first.
-            target = max(targets, key=lambda c: (c.state == Cup.UPRIGHT,
-                                                 np.linalg.norm(np3(c.footprint_center)[:2])))
+            # Upright cups first (clears obstacles around the toppled ones), then the one
+            # closest to the stack, so later cups are carried over table that's already clear.
+            target = min(targets, key=lambda c: (c.state != Cup.UPRIGHT,
+                                                 np.linalg.norm(np3(c.footprint_center)[:2]
+                                                                - self.stack_xy)))
             # Every other cup is an obstacle, including ones we are skipping for now.
             others = [c for c in on_table if c is not target]
             plan = self.plan(target, others)
@@ -654,7 +656,8 @@ class StackTask(Node):
     # ------------------------------------------------------------------ dry run / RViz
     def _dry_run(self, targets, cups):
         plans = []
-        for t in sorted(targets, key=lambda c: -np.linalg.norm(np3(c.footprint_center)[:2])):
+        for t in sorted(targets, key=lambda c: np.linalg.norm(np3(c.footprint_center)[:2]
+                                                         - self.stack_xy)):
             p = self.plan(t, [c for c in cups if c is not t])
             if p is not None:
                 plans.append(p)
