@@ -342,7 +342,7 @@ def _toppled_pose(xy, h, table_z, p, cnt, enc_xy, r_enc, feats, n_bins=12):
                         length, spec.name, conf, mean, r_enc, cnt, feats)
 
 def refit_toppled(det, hm, table_z, p):
-    region = np.zeros(hm.h.shape, np.uint32)
+    region = np.zeros(hm.h.shape, np.uint8)
     cv2.drawContours(region, [det.contour_px], -1, 1, thickness=-1)
     rows, cols = np.nonzero(region)
     return _toppled_pose(hm.px_to_xy(cols, rows), hm.h[rows, cols], table_z, p, det.contour_px, det.footprint_xy, det.footprint_radius, dict(det.features))
