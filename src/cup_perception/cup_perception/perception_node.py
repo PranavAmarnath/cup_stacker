@@ -13,6 +13,9 @@ tools/run_on_npy.py on your laptop.
 """
 import os
 import time
+from dataclasses import replace
+import cv2
+from cup_perception.cup_detector import UNKNOWN, refit_toppled
 
 import numpy as np
 import rclpy
@@ -149,6 +152,11 @@ class CupPerception(Node):
             self.get_logger().info(f'Saved {fn}')
 
         cups, table_z, hm = detect_cups(pts, self.params)
+        hsv = self.point_colors_hsv(msg)
+        if hsv is not None and len(hsv) == len(pts):
+            h, s, v = hsv[:, 0], hsv[:, 1], hsv[:, 2]
+            red = ((h <= 10) | (h >= 170)) & (s >= 100) & (v >= 50)   # red wraps around hue 0
+            cups = [self.check_red(c, pts, red, hm, table_z) for c in cups]
         if abs(table_z - self.params.table_z_prior) > 0.015:
             self.get_logger().warn(
                 f'Measured table z {table_z:.3f} differs from table_z param '
@@ -205,6 +213,28 @@ class CupPerception(Node):
                     encoding='bgr8', is_bigendian=0, step=bgr.shape[1] * 3)
         img.data = np.ascontiguousarray(bgr).tobytes()
         self.image_pub.publish(img)
+
+    def point_colors_hsv(self, msg):
+        if 'rgb' not in [f.name for f in msg.fields]:
+            return None
+        pts = pc2.read_points(msg, field_names=('x', 'y', 'z', 'rgb'), skip_nans=False)
+        valid = ~(np.isnan(pts['x']) | np.isnan(pts['y']) | np.isnan(pts['z']))
+        packed = np.ascontiguousarray(pts['rgb'][valid], dtype=np.float32).view(np.uint32)
+        rgb = np.stack([(packed >> 16) & 255, (packed >> 8) & 255, packed & 255], axis=1).astype(np.uint8)
+        return cv2.cvtColor(rgb.reshape(-1, 1, 3), cv2.COLOR_RGB2HSV).reshape(-1, 3)
+
+    def check_red(self, c, pts, red, hm, table_z, red_min=0.5):
+        if c.state != UPRIGHT:
+            return c
+        near = ((np.linalg.norm(pts[:, :2] - c.footprint_xy, axis=1) < c.footprint_radius) & (pts[:, 2] > table_z + 0.02))
+        if np.count_nonzero(near) < 50:
+            return c
+        red_frac = np.count_nonzero(red & near) / np.count_nonzero(near)
+        self.get_logger().info(f'Cup at {np.round(c.footprint_xy, 3)}: {red_frac:.0%} red', throttle_duration_sec=1.0)
+        if red_frac < red_min:
+            return c
+        t = refit_toppled(c, hm, table_z, self.params)
+        return t if t is not None else replace(c, state=UNKNOWN, confidence=0.0)
 
 
 def main(args=None):

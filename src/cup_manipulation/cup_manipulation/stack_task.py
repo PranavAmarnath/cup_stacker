@@ -314,7 +314,7 @@ class StackTask(Node):
             rim[2] = self.table_z + self.cup_height
         elif c.state == Cup.TOPPLED:
             rim[2] += 0.015 # Increase the toppled grasp height to avoid collision with cup
-        return gg.CupPose(rim, np3(c.axis), c.rim_radius, c.length, STATE_NAMES[c.state])
+        return gg.CupPose(rim, np3(c.axis), self.cup_rim_r, c.length, STATE_NAMES[c.state])
 
     def _obstacle(self, c: Cup):
         h = 2 * c.rim_radius if c.state == Cup.TOPPLED else max(c.length, 0.03)

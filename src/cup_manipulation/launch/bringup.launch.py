@@ -53,7 +53,9 @@ def generate_launch_description():
         # static transform arrives last wins (random "No TF ... -> base_link").
         launch_arguments={'pointcloud.enable': 'true',
                           'publish_tf': 'false',
-                          'rgb_camera.color_profile': '1920x1080x30'}.items(),
+                          'rgb_camera.color_profile': '1920x1080x30',
+                          'depth_module.depth_profile': '848x480x30',
+                          'depth_module.visual_preset': '3'}.items(),
         condition=IfCondition(LaunchConfiguration('realsense')),
     )
     moveit = IncludeLaunchDescription(

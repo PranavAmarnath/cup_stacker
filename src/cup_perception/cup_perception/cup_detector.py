@@ -341,6 +341,11 @@ def _toppled_pose(xy, h, table_z, p, cnt, enc_xy, r_enc, feats, n_bins=12):
     return CupDetection(TOPPLED, np.array([rim_xy[0], rim_xy[1], rim_z]), axis, rim_r,
                         length, spec.name, conf, mean, r_enc, cnt, feats)
 
+def refit_toppled(det, hm, table_z, p):
+    region = np.zeros(hm.h.shape, np.uint32)
+    cv2.drawContours(region, [det.contour_px], -1, 1, thickness=-1)
+    rows, cols = np.nonzero(region)
+    return _toppled_pose(hm.px_to_xy(cols, rows), hm.h[rows, cols], table_z, p, det.contour_px, det.footprint_xy, det.footprint_radius, dict(det.features))
 
 # ----------------------------------------------------------------------------
 # Debug drawing

@@ -11,7 +11,7 @@
     # Camera mount (Lab 5 static transform wrist_3_link -> camera_depth_optical_frame; Lab 7
     # uses the same numbers for camera_color_optical_frame, ~15 mm away, so x may be off by up
     # to ~1.5 cm: README checklist item 2, sideways check)
-    camera_xyz: [-0.025, 0.13, 0.0]
+    camera_xyz: [-0.011, 0.117, 0.0]
     camera_rpy: [0.0, 0.0, 0.0]
 
     # ---- Workspace and stack ------------------------------------------------------
@@ -19,22 +19,22 @@
     # (0.16, 0.69), pointing straight down; color FOV 69 x 42 deg. Table level: x -0.36..0.68,
     # y 0.39..0.98; cup tops (12 cm): x -0.28..0.60, y 0.44..0.93. Boxes stay ~5 cm inside.
     # Cups are scattered inside the workspace; the stack goes in the stack zone (keep them apart).
-    workspace_x_min: -0.27
+    workspace_x_min: -0.33
     workspace_x_max: 0.34
-    workspace_y_min: 0.60
+    workspace_y_min: 0.37
     workspace_y_max: 0.87         # far edge (toward you); camera sees cup tops to ~0.93
     # Stack: by default the robot starts it on the empty table at stack_x/stack_y (tape a mark
     # there, keep it clear) and counts its height. Cups inside the stack zone are never picked.
     # detect_stack: true finds it in the point cloud instead (position, height, cup count each
     # scan; any starter cups anywhere in the zone). Off for now to keep things simple.
     detect_stack: false
-    stack_zone_x_min: 0.40
+    stack_zone_x_min: 0.36
     stack_zone_x_max: 0.56
     stack_zone_y_min: 0.60
     stack_zone_y_max: 0.72
-    stack_x: 0.48                 # where the first cup is set down (34 cm left of the gripper at the
+    stack_x: 0.47                 # where the first cup is set down (34 cm left of the gripper at the
                                   # scan pose). ~0.48 is the reach limit at y 0.66.
-    stack_y: 0.66
+    stack_y: 0.55
     stack_initial_count: 0        # 0 = start empty; N = N cups already there
 
     # ---- Cups (MEASURE) -----------------------------------------------------------
@@ -84,7 +84,7 @@
     # Toppled cups: right_in_place = turn mouth-up, set it down upright on the table, then stack it on a later pass as
     # an upright cup. right_and_stack = carry it straight to the stack.
     toppled_mode: right_and_stack
-    velocity_scale: 0.4
+    velocity_scale: 0.6
     trajectory_controller: scaled_joint_trajectory_controller   # joint_trajectory_controller in sim
     settle_time: 1.0              # wait after stopping before trusting /cups
     min_confidence: 0.0
@@ -111,7 +111,7 @@
     # ---- Perception -----------------------------------------------------------
     rate_hz: 2.0
     resolution: 0.003
-    min_object_height: 0.012
+    min_object_height: 0.03
     # A "toppled" blob with less taper confidence than this is an upright cup with a stretched
     # outline (Baymax). Real toppled cups must score above it (synthetic ones: >= 0.92); lower it
     # if a lying cup gets called upright.
