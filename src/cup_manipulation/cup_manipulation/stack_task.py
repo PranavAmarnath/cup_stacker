@@ -319,7 +319,8 @@ class StackTask(Node):
         return gg.CupPose(rim, np3(c.axis), self.cup_rim_r, c.length, STATE_NAMES[c.state])
 
     def _obstacle(self, c: Cup):
-        h = 2 * c.rim_radius if c.state == Cup.TOPPLED else max(c.length, 0.03)
+        # Lying cup: its opening end stands ~2 rim radii tall (measured radius; perception's is low).
+        h = 2 * self.cup_rim_r if c.state == Cup.TOPPLED else max(c.length, 0.03)
         return (np3(c.footprint_center)[:2], c.footprint_radius, h)
 
     def plan(self, target: Cup, others):
