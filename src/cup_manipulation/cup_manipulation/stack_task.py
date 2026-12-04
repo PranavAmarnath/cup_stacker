@@ -586,12 +586,12 @@ class StackTask(Node):
                 holding = False
         return True
 
-    @staticmethod
-    def _held_cup(g: gg.Grasp, target: Cup):
-        """The cup as a cylinder on wrist_3_link once grasped (center halfway from the rim)."""
+    def _held_cup(self, g: gg.Grasp, target: Cup):
+        """The cup as a cylinder on wrist_3_link once grasped (center halfway from the rim).
+        Measured rim radius, not perception's estimate (low for toppled cups)."""
         u_tool = g.rot.inv().apply(-g.approach)
         center_tool = g.cup_offset_tool - 0.5 * target.length * u_tool
-        return held_cup_object(center_tool, u_tool, target.rim_radius, target.length)
+        return held_cup_object(center_tool, u_tool, self.cup_rim_r, target.length)
 
     def _tool_pose(self):
         """Current (wrist_3_link rotation, fingertip position) from TF, or None."""
