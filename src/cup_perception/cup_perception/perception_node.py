@@ -234,7 +234,7 @@ class CupPerception(Node):
         if red_frac < red_min:
             return c
         t = refit_toppled(c, hm, table_z, self.params)
-        return t if t is not None else replace(c, state=UNKNOWN, confidence=0.0)
+        return t if t is not None else c
 
 
 def main(args=None):

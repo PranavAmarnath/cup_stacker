@@ -48,14 +48,7 @@
     nest_pitch: 0.0065            # rim-to-rim height of two nested cups (measured)
 
     # ---- Gripper (MEASURE) --------------------------------------------------------
-    # Convention: "fingertip" = the point midway between the two finger ENDS (not pad centers).
-    # Robotiq spec: Hand-E with standard fingers is 146 mm base-to-finger-tips, the UR coupling
-    # adds ~14 mm (16.9 mm, 2.9 mm of it recessed), and Robotiq's TCP is Z = 157 mm. So the
-    # flange-to-finger-ends length is ~0.160. Lab 5 used 0.09 to make cube picks work, which
-    # means perceived heights were ~0.07 too high (camera TF). perception_z_offset corrects
-    # that: for top-down picks 0.160/-0.070 behaves exactly like Lab 5's 0.09/0, and toppled
-    # (sideways) grasps get the real length. Verify with README checklist item 2.
-    gripper_length: 0.160         # wrist_3_link -> finger ends
+    gripper_length: 0.160         # wrist_3_link to tips of the fingers
     perception_z_offset: -0.089   # added to every perceived height (0.0 in the simulator). Baymax
                                   # 2026-11-30: fingertips on the table at wrist z -0.049 -> real
                                   # table -0.209; perceived -0.141. Redo per arm.
@@ -84,7 +77,7 @@
     # Toppled cups: right_in_place = turn mouth-up, set it down upright on the table, then stack it on a later pass as
     # an upright cup. right_and_stack = carry it straight to the stack.
     toppled_mode: right_and_stack
-    velocity_scale: 0.6
+    velocity_scale: 0.6 # Control how fast the UR7E moves when doing the stacking
     trajectory_controller: scaled_joint_trajectory_controller   # joint_trajectory_controller in sim
     settle_time: 1.0              # wait after stopping before trusting /cups
     min_confidence: 0.0
