@@ -77,7 +77,7 @@
     # Toppled cups: right_in_place = turn mouth-up, set it down upright on the table, then stack it on a later pass as
     # an upright cup. right_and_stack = carry it straight to the stack.
     toppled_mode: right_and_stack
-    velocity_scale: 0.72 # Control how fast the UR7E moves when doing the stacking
+    velocity_scale: 0.9 # Control how fast the UR7E moves when doing the stacking
     trajectory_controller: scaled_joint_trajectory_controller   # joint_trajectory_controller in sim
     settle_time: 1.0              # wait after stopping before trusting /cups
     min_confidence: 0.0
