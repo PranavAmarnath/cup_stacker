@@ -73,7 +73,7 @@
     grasp_depth: 0.0              # finger ends below the rim top; 0 = lip + clearance + pad
     pregrasp_standoff: 0.08       # straight-line approach length
     carry_height: 0.30            # fingertip height above the table while carrying
-    release_clearance: 0.01
+    release_clearance: 0.02
     # Toppled cups: right_in_place = turn mouth-up, set it down upright on the table, then stack it on a later pass as
     # an upright cup. right_and_stack = carry it straight to the stack.
     toppled_mode: right_and_stack
