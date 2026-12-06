@@ -492,7 +492,7 @@ class StackTask(Node):
             rel_z = self.table_z + self.cup_height + self.release_clearance
             above_z = rel_z + 0.05
         else:
-            rel_z = gg.release_rim_z(stack_top, self.pitch, self.depth, self.release_clearance)
+            rel_z = gg.release_rim_z(stack_top, self.pitch, self.depth, 0.02)
             above_z = max(rel_z, stack_top + self.cup_height + 0.03)
         # The held cup keeps its orientation; we may spin the wrist about z to reach the stack.
         for yaw in (0.0, np.pi / 2, -np.pi / 2, np.pi):
