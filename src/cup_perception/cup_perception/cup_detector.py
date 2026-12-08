@@ -169,7 +169,7 @@ def detect_cups(points: np.ndarray, params: DetectorParams):
     hm = make_height_map(points, table_z, params.x_range, params.y_range, params.resolution)
     mask = (hm.h > params.min_object_height).astype(np.uint8)
     k = np.ones((3, 3), np.uint8)
-    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, k, iterations=1)  # fill depth dropouts
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8), iterations=1)  # fill depth dropouts
     outer, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE) # Need to fill in circles seen by camera so it's a full circle and not just a rim
     cv2.drawContours(mask, outer, -1, 1, thickness=-1)
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, k, iterations=1)   # remove specks

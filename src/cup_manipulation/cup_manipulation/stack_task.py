@@ -549,9 +549,10 @@ class StackTask(Node):
                           or m.move_joints(p.reorient_js)))
         if p.righting:
             steps += [
-                ('set down upright', lambda: m.move_linear([p.setdown_pose])),
+                ('set down upright', lambda: self._lower_to(
+                    g, p.setdown_rim_xy, self.table_z + self.cup_height + self.release_clearance)),
                 ('release', release_and_detach),
-                ('back off', lambda: m.move_linear([p.backoff_pose], 0.5)),
+                ('back off', lambda: self._back_off(g)),
             ]
             return self._run_steps(steps, g, target, release_and_detach)
         steps += [
@@ -597,14 +598,33 @@ class StackTask(Node):
     def _tool_pose(self):
         """Current (wrist_3_link rotation, fingertip position) from TF, or None."""
         try:
-            tf = self.tf_buffer.lookup_transform('base_link', 'wrist_3_link', Time(),
-                                                 timeout=Duration(seconds=1.0))
+            tf = self.tf_buffer.lookup_transform('base_link', 'wrist_3_link', Time(), timeout=Duration(seconds=1.0))
         except TransformException as ex:
             self.get_logger().error(f'No TF base_link -> wrist_3_link: {ex}')
             return None
         t, q = tf.transform.translation, tf.transform.rotation
         rot = R.from_quat([q.x, q.y, q.z, q.w])
         return rot, np.array([t.x, t.y, t.z]) + self.gripper_model.length * rot.apply([0, 0, 1])
+
+    def _lower_to(self, g, xy, rim_z):
+        """Straight down to the planned spot, keeping the gripper's current orientation."""
+        pose = self._tool_pose()
+        if pose is None:
+            return False
+        rot, _ = pose
+        f_down = gg.place_fingertip(g, rot, [xy[0], xy[1], rim_z])
+        return self.motion.move_linear(
+            [g.wrist_pose(self.gripper_model, fingertip=f_down, rot=rot)], 0.9)
+
+    def _back_off(self, g):
+        """Straight back along the gripper's current axis (up, for a mouth-up cup)."""
+        pose = self._tool_pose()
+        if pose is None:
+            return False
+        rot, f = pose
+        f_up = f - 0.08 * rot.apply([0, 0, 1])
+        return self.motion.move_linear(
+            [g.wrist_pose(self.gripper_model, fingertip=f_up, rot=rot)], 0.5)
 
     def _set_down(self, g: gg.Grasp, target: Cup):
         """A step failed while holding a cup: put it down on the table under where it is now,

@@ -20,7 +20,7 @@
     # y 0.39..0.98; cup tops (12 cm): x -0.28..0.60, y 0.44..0.93. Boxes stay ~5 cm inside.
     # Cups are scattered inside the workspace; the stack goes in the stack zone (keep them apart).
     workspace_x_min: -0.33
-    workspace_x_max: 0.34
+    workspace_x_max: 0.45
     workspace_y_min: 0.37
     workspace_y_max: 0.87         # far edge (toward you); camera sees cup tops to ~0.93
     # Stack: by default the robot starts it on the empty table at stack_x/stack_y (tape a mark
@@ -76,7 +76,7 @@
     release_clearance: 0.01
     # Toppled cups: right_in_place = turn mouth-up, set it down upright on the table, then stack it on a later pass as
     # an upright cup. right_and_stack = carry it straight to the stack.
-    toppled_mode: right_and_stack
+    toppled_mode: right_in_place
     velocity_scale: 0.9 # Control how fast the UR7E moves when doing the stacking
     trajectory_controller: scaled_joint_trajectory_controller   # joint_trajectory_controller in sim
     settle_time: 1.0              # wait after stopping before trusting /cups
