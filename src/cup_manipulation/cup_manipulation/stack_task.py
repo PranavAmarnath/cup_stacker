@@ -545,8 +545,7 @@ class StackTask(Node):
             ('lift', lift),
         ]
         if target.state == Cup.TOPPLED:
-            steps.append(('rotate mouth-up', lambda: m.move_linear([p.reorient_pose], 0.75)
-                          or m.move_joints(p.reorient_js)))
+            steps.append('rotate mouth-up', lambda: m.move_linear([p.reorient_pose], 0.75))
         if p.righting:
             steps += [
                 ('set down upright', lambda: self._lower_to(

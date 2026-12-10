@@ -11,7 +11,7 @@
     # Camera mount (Lab 5 static transform wrist_3_link -> camera_depth_optical_frame; Lab 7
     # uses the same numbers for camera_color_optical_frame, ~15 mm away, so x may be off by up
     # to ~1.5 cm: README checklist item 2, sideways check)
-    camera_xyz: [-0.011, 0.117, 0.0]
+    camera_xyz: [-0.027, 0.140, 0.0]
     camera_rpy: [0.0, 0.0, 0.0]
 
     # ---- Workspace and stack ------------------------------------------------------
