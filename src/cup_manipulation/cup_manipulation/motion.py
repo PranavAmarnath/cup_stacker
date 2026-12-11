@@ -63,6 +63,10 @@ class Motion:
         self.velocity_scale = velocity_scale
         self.controller = controller
         self.max_joint_jump = max_joint_jump     # rad between consecutive Cartesian points
+        # Hard limit on the base joint: never more than base_window from base_center (the scan
+        # pose's base angle), so the arm can't swing around toward the space behind the table.
+        self.base_center = None
+        self.base_window = np.radians(70.0)
         cb = ReentrantCallbackGroup()
         self.ik_cli = node.create_client(GetPositionIK, '/compute_ik', callback_group=cb)
         self.valid_cli = node.create_client(GetStateValidity, '/check_state_validity',
@@ -155,12 +159,23 @@ class Motion:
         c = res.contacts[0] if res.contacts else None
         return False, (f'{c.contact_body_1} touches {c.contact_body_2}' if c else 'invalid state')
 
+    def base_ok(self, pan) -> bool:
+        """Base angle within the allowed window around the scan pose's base angle."""
+        if self.base_center is None:
+            return True
+        return abs(wrap(pan - self.base_center)) <= self.base_window
+
     def ptp_clear(self, start: JointState, goal: JointState, attached=(), step=0.02):
-        """Is the straight joint-space path from start to goal collision-free? Checked every
-        `step` rad of the largest joint change. Returns (ok, reason, q0, q1)."""
+        """Is the straight joint-space path from start to goal allowed and collision-free?
+        Checked every `step` rad of the largest joint change. Returns (ok, reason, q0, q1)."""
         a, b = dict(zip(start.name, start.position)), dict(zip(goal.name, goal.position))
         q0 = np.array([a[n] for n in ARM])
         q1 = shortest_goal(q0, np.array([b[n] for n in ARM]))
+        # The base moves steadily from q0 to q1, so checking the goal is enough (a start outside
+        # the window is allowed, so the arm can always move back into it).
+        if not self.base_ok(q1[0]):
+            return (False, f'base would turn {np.degrees(wrap(q1[0] - self.base_center)):.0f} deg '
+                    f'from the scan pose (limit {np.degrees(self.base_window):.0f})', q0, q1)
         n = int(np.ceil(float(np.max(np.abs(q1 - q0))) / step))
         for k in range(1, n + 1):
             ok, why = self.state_valid(q0 + (q1 - q0) * k / n, attached)
@@ -209,6 +224,10 @@ class Motion:
                 self.log.error(f'Cartesian path starts {jump0:.2f} rad away from the arm; '
                                'not using it')
                 return None, 0.0
+        if any(not self.base_ok(pt.positions[traj.joint_names.index('shoulder_pan_joint')])
+               for pt in traj.points):
+            self.log.error('Cartesian path turns the base past its limit; not using it')
+            return None, 0.0
         # jump_threshold 0 disables MoveIt's own check, so an IK branch flip between two
         # waypoints would execute as a fast wrist swing. Reject those paths.
         if len(traj.points) > 1:
@@ -318,6 +337,11 @@ def nearest_equivalent(sol: JointState, seed: JointState, margin: float = 0.5) -
         out.append(float(q))
     sol.position = out
     return sol
+
+
+def wrap(a):
+    """Angle wrapped to [-pi, pi)."""
+    return (a + np.pi) % (2 * np.pi) - np.pi
 
 
 def shortest_goal(q0, q1):

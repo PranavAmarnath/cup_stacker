@@ -165,6 +165,7 @@ class StackTask(Node):
         # the driver's fake hardware (see README "Test without the robot").
         controller = str(dp('trajectory_controller', 'scaled_joint_trajectory_controller').value)
         self.motion = Motion(self, velocity_scale=vel, controller=controller)
+        self.motion.base_window = np.radians(float(dp('max_base_turn_deg', 70.0).value))
         self.gripper = Gripper(self, starts_open=starts_open)
         self.scene = Scene(self)
 
@@ -311,6 +312,7 @@ class StackTask(Node):
         js = JointState()
         if len(self.scan_joints) == 6:
             js.name, js.position = list(ARM_JOINTS), [float(v) for v in self.scan_joints]
+            self.motion.base_center = float(self.scan_joints[0])
             self.get_logger().info('Moving to scan_joints from config')
             if not self.dry_run and not self.motion.move_joints(js):
                 raise RuntimeError('Could not move to scan_joints (see the PTP message above). '
@@ -321,6 +323,7 @@ class StackTask(Node):
         d = dict(zip(cur.name, cur.position))
         js.name = list(ARM_JOINTS)
         js.position = [d[n] for n in ARM_JOINTS]
+        self.motion.base_center = float(js.position[0])
         self.get_logger().info(
             'Recorded current pose as scan pose. To reuse it, set in params.yaml:\n'
             f'    scan_joints: [{", ".join(f"{p:.4f}" for p in js.position)}]')

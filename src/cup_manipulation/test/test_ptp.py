@@ -39,3 +39,9 @@ def test_shortest_goal_no_full_turns():
     assert np.all(np.abs(g - q0) < np.pi)                       # no joint turns half a circle+
     assert np.allclose(np.mod(g - q1 + np.pi, 2 * np.pi) - np.pi, 0)   # same pose
     assert abs(g[2]) <= np.pi                                   # elbow stays within +/-pi
+
+
+def test_wrap():
+    from cup_manipulation.motion import wrap
+    assert abs(wrap(np.radians(350)) - np.radians(-10)) < 1e-9
+    assert abs(wrap(np.radians(-190)) - np.radians(170)) < 1e-9
