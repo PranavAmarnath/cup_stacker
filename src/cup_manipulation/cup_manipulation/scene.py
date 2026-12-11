@@ -8,8 +8,9 @@ follows the measured table height.
 import numpy as np
 from geometry_msgs.msg import Pose
 from scipy.spatial.transform import Rotation as Rot
-from moveit_msgs.msg import AttachedCollisionObject, CollisionObject, PlanningScene
-from moveit_msgs.srv import ApplyPlanningScene
+from moveit_msgs.msg import (AttachedCollisionObject, CollisionObject, PlanningScene,
+                             PlanningSceneComponents)
+from moveit_msgs.srv import ApplyPlanningScene, GetPlanningScene
 from rclpy.callback_groups import ReentrantCallbackGroup
 from shape_msgs.msg import SolidPrimitive
 
@@ -37,7 +38,42 @@ class Scene:
         self.node = node
         self.cli = node.create_client(ApplyPlanningScene, '/apply_planning_scene',
                                       callback_group=ReentrantCallbackGroup())
+        self.get_cli = node.create_client(GetPlanningScene, '/get_planning_scene',
+                                          callback_group=ReentrantCallbackGroup())
         self._cup_ids = []
+
+    def clear_leftovers(self) -> int:
+        """Remove cups, the stack and a held cup left in MoveIt's scene by an earlier run
+        (MoveIt keeps them until it restarts; a stale stack blocks every placement).
+        Returns how many objects were removed."""
+        if not self.get_cli.wait_for_service(timeout_sec=5.0):
+            return 0
+        req = GetPlanningScene.Request()
+        req.components.components = (PlanningSceneComponents.WORLD_OBJECT_NAMES
+                                     | PlanningSceneComponents.ROBOT_STATE_ATTACHED_OBJECTS)
+        res = wait_future(self.get_cli.call_async(req), 5.0)
+        if res is None:
+            return 0
+        ours = lambda i: i == 'stack' or i == 'held_cup' or i.startswith('cup_')
+        world = [o.id for o in res.scene.world.collision_objects if ours(o.id)]
+        attached = [a.object.id for a in res.scene.robot_state.attached_collision_objects
+                    if ours(a.object.id)]
+        if not world and not attached:
+            return 0
+        s = PlanningScene(is_diff=True)
+        s.robot_state.is_diff = True
+        for oid in attached:
+            aco = AttachedCollisionObject(link_name='wrist_3_link')
+            aco.object.id = oid
+            aco.object.operation = CollisionObject.REMOVE
+            s.robot_state.attached_collision_objects.append(aco)
+        self._apply(s)
+        w = PlanningScene(is_diff=True)
+        for oid in set(world) | set(attached):     # a detached object drops into the world
+            w.world.collision_objects.append(
+                _obj(oid, 'base_link', 0, [], [0, 0, 0], op=CollisionObject.REMOVE))
+        self._apply(w)
+        return len(set(world) | set(attached))
 
     def _apply(self, scene: PlanningScene) -> bool:
         if not self.cli.wait_for_service(timeout_sec=5.0):

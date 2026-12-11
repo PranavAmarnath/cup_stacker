@@ -1,0 +1,31 @@
+"""PTP joint trajectory: ends exactly at the goal, starts and stops smoothly, stays in limits."""
+import numpy as np
+import pytest
+
+pytest.importorskip('control_msgs')                       # needs a ROS 2 environment
+from cup_manipulation.motion import ACC_MAX, VEL_MAX, ptp_trajectory  # noqa: E402
+
+
+def _arrays(traj):
+    t = np.array([p.time_from_start.sec + p.time_from_start.nanosec * 1e-9 for p in traj.points])
+    q = np.array([p.positions for p in traj.points])
+    v = np.array([p.velocities for p in traj.points])
+    a = np.array([p.accelerations for p in traj.points])
+    return t, q, v, a
+
+
+@pytest.mark.parametrize('scale', [0.3, 1.0])
+def test_ptp_profile(scale):
+    q0 = np.array([4.7, -1.8, -1.0, -1.9, 1.57, -3.14])
+    q1 = q0 + np.array([-1.2, 0.4, -0.6, 0.9, 0.0, 2.5])
+    t, q, v, a = _arrays(ptp_trajectory(q0, q1, scale))
+    assert np.allclose(q[-1], q1, atol=1e-9)                 # ends at the goal
+    assert np.allclose(v[-1], 0, atol=1e-9) and np.allclose(a[-1], 0, atol=1e-6)
+    assert np.all(np.diff(t) > 0)                            # times increase
+    assert np.max(np.abs(v)) <= VEL_MAX * scale * 1.001      # within scaled limits
+    assert np.max(np.abs(a)) <= ACC_MAX * scale * 1.001
+    # straight line in joint space: every point is q0 + s * (q1 - q0) for one s in [0, 1]
+    moving = np.abs(q1 - q0) > 1e-9
+    s = (q[:, moving] - q0[moving]) / (q1 - q0)[moving]
+    assert np.allclose(q[:, ~moving], q0[~moving])
+    assert np.allclose(s, s[:, :1], atol=1e-9) and s.min() >= -1e-9 and s.max() <= 1 + 1e-9

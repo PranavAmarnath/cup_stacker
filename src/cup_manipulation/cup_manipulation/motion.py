@@ -1,5 +1,11 @@
 """Blocking MoveIt / controller / gripper helpers for a node spun by a MultiThreadedExecutor.
 
+Motion is deterministic, no random search (RRT): every move is either
+  PTP: all joints interpolated together from start to goal (like Pilz PTP), or
+  LIN: a straight line of the gripper (MoveIt's /compute_cartesian_path, like Pilz LIN).
+Both are collision-checked against MoveIt's planning scene before the arm moves. If the
+check fails the move is refused, never replaced by a detour.
+
 Built from the Lab 3 (Cartesian path, controller switch) and Lab 5 (IK, joint planning,
 gripper toggle) code, but every call blocks on its future from a worker thread instead of
 chaining callbacks, so the task logic reads top to bottom.
@@ -15,16 +21,20 @@ from builtin_interfaces.msg import Duration as DurationMsg
 from control_msgs.action import FollowJointTrajectory
 from controller_manager_msgs.srv import SwitchController
 from geometry_msgs.msg import Pose, PoseStamped
-from moveit_msgs.msg import Constraints, JointConstraint
-from moveit_msgs.srv import GetCartesianPath, GetMotionPlan, GetPositionIK
+from moveit_msgs.srv import GetCartesianPath, GetPositionIK, GetStateValidity
 from rclpy.action import ActionClient
 from rclpy.callback_groups import ReentrantCallbackGroup
 from sensor_msgs.msg import JointState
 from std_srvs.srv import Trigger
+from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
 GROUP = 'ur_manipulator'
 IK_LINK = 'wrist_3_link'      # same IK target as Lab 5
 BASE = 'base_link'
+ARM = ['shoulder_pan_joint', 'shoulder_lift_joint', 'elbow_joint',
+       'wrist_1_joint', 'wrist_2_joint', 'wrist_3_joint']
+VEL_MAX = np.pi     # rad/s per joint, UR7e
+ACC_MAX = 5.0       # rad/s^2 per joint, ur_moveit_config joint_limits.yaml
 
 
 def wait_future(future, timeout: float):
@@ -55,7 +65,8 @@ class Motion:
         self.max_joint_jump = max_joint_jump     # rad between consecutive Cartesian points
         cb = ReentrantCallbackGroup()
         self.ik_cli = node.create_client(GetPositionIK, '/compute_ik', callback_group=cb)
-        self.plan_cli = node.create_client(GetMotionPlan, '/plan_kinematic_path', callback_group=cb)
+        self.valid_cli = node.create_client(GetStateValidity, '/check_state_validity',
+                                            callback_group=cb)
         self.cart_cli = node.create_client(GetCartesianPath, '/compute_cartesian_path',
                                            callback_group=cb)
         self.switch_cli = node.create_client(SwitchController,
@@ -82,7 +93,7 @@ class Motion:
         raise RuntimeError('No /joint_states. Check the UR driver and enable_comms')
 
     def wait_for_servers(self, timeout=10.0):
-        for cli, name in [(self.ik_cli, '/compute_ik'), (self.plan_cli, '/plan_kinematic_path'),
+        for cli, name in [(self.ik_cli, '/compute_ik'), (self.valid_cli, '/check_state_validity'),
                           (self.cart_cli, '/compute_cartesian_path')]:
             if not cli.wait_for_service(timeout_sec=timeout):
                 raise RuntimeError(f'{name} not available. Make sure MoveIt is running.')
@@ -127,29 +138,48 @@ class Motion:
             return None
         return nearest_equivalent(res.solution.joint_state, r.robot_state.joint_state)
 
-    def plan_to_joints(self, target: JointState, tol=0.01):
-        req = GetMotionPlan.Request()
-        m = req.motion_plan_request
-        m.group_name = GROUP
-        m.allowed_planning_time = 5.0
-        m.num_planning_attempts = 3
-        m.planner_id = 'RRTConnectkConfigDefault'
-        m.max_velocity_scaling_factor = self.velocity_scale
-        m.max_acceleration_scaling_factor = self.velocity_scale
-        c = Constraints()
-        arm_joints = [n for n in target.name if n in (
-            'shoulder_pan_joint', 'shoulder_lift_joint', 'elbow_joint',
-            'wrist_1_joint', 'wrist_2_joint', 'wrist_3_joint')]
-        for name, pos in zip(target.name, target.position):
-            if name in arm_joints:
-                c.joint_constraints.append(JointConstraint(
-                    joint_name=name, position=float(pos), tolerance_above=tol,
-                    tolerance_below=tol, weight=1.0))
-        m.goal_constraints.append(c)
-        res = wait_future(self.plan_cli.call_async(req), 10.0)
-        if res is None or res.motion_plan_response.error_code.val != 1:
-            return None
-        return res.motion_plan_response.trajectory.joint_trajectory
+    def state_valid(self, positions, attached=()):
+        """Collision check of one arm configuration (ARM order) against MoveIt's planning
+        scene, including the attached gripper/camera boxes and a held cup. (ok, reason)."""
+        req = GetStateValidity.Request()
+        req.group_name = GROUP
+        req.robot_state.joint_state.name = list(ARM)
+        req.robot_state.joint_state.position = [float(v) for v in positions]
+        req.robot_state.is_diff = True          # keep the attached objects
+        req.robot_state.attached_collision_objects = list(attached)
+        res = wait_future(self.valid_cli.call_async(req), 5.0)
+        if res is None:
+            return False, 'no answer from /check_state_validity'
+        if res.valid:
+            return True, ''
+        c = res.contacts[0] if res.contacts else None
+        return False, (f'{c.contact_body_1} touches {c.contact_body_2}' if c else 'invalid state')
+
+    def ptp_clear(self, start: JointState, goal: JointState, attached=(), step=0.02):
+        """Is the straight joint-space path from start to goal collision-free? Checked every
+        `step` rad of the largest joint change. Returns (ok, reason, q0, q1)."""
+        a, b = dict(zip(start.name, start.position)), dict(zip(goal.name, goal.position))
+        q0 = np.array([a[n] for n in ARM])
+        q1 = np.array([b[n] for n in ARM])
+        n = int(np.ceil(float(np.max(np.abs(q1 - q0))) / step))
+        for k in range(1, n + 1):
+            ok, why = self.state_valid(q0 + (q1 - q0) * k / n, attached)
+            if not ok:
+                return False, f'blocked at {100 * k / n:.0f}% of the way: {why}', q0, q1
+        return True, '', q0, q1
+
+    def ptp(self, target: JointState) -> bool:
+        """Point-to-point joint move: every joint goes straight from where it is to its target
+        value, all starting and finishing together. Checked for collisions before moving and
+        refused (no detour) if anything is hit."""
+        ok, why, q0, q1 = self.ptp_clear(self.joint_state(), target)
+        if float(np.max(np.abs(q1 - q0))) < 1e-3:
+            return True
+        if not ok:
+            self.log.error(f'PTP move {why}; not moving. From {np.round(q0, 2).tolist()} '
+                           f'to {np.round(q1, 2).tolist()}')
+            return False
+        return self.execute(ptp_trajectory(q0, q1, self.velocity_scale))
 
     def cartesian(self, poses, max_step=0.005, avoid_collisions=True):
         """Straight-line path for wrist_3_link through poses [(pos, quat), ...].
@@ -212,15 +242,8 @@ class Motion:
             pt.accelerations = [a / k ** 2 for a in pt.accelerations]
         return traj
 
-    def move_joints(self, target: JointState, attempts: int = 3) -> bool:
-        # RRTConnect is randomized: a 5 s attempt that fails often succeeds right after.
-        for i in range(attempts):
-            traj = self.plan_to_joints(target)
-            if traj is not None:
-                return self.execute(traj)
-            self.log.warn(f'Joint-space planning attempt {i + 1}/{attempts} failed')
-        self.log.error('Joint-space planning failed')
-        return False
+    def move_joints(self, target: JointState) -> bool:
+        return self.ptp(target)
 
     def move_linear(self, poses, min_fraction=0.95, avoid_collisions=True, attempts=3) -> bool:
         # The Cartesian path uses randomized IK too: a partial path often completes on retry.
@@ -286,6 +309,32 @@ def nearest_equivalent(sol: JointState, seed: JointState, margin: float = 0.5) -
         out.append(float(q))
     sol.position = out
     return sol
+
+
+def ptp_trajectory(q0, q1, velocity_scale=1.0, dt=0.02) -> JointTrajectory:
+    """Joint trajectory from q0 to q1 (ARM order) along a straight line in joint space, with a
+    smooth quintic time profile (zero speed and acceleration at both ends). Duration: the
+    slowest joint stays within VEL_MAX and ACC_MAX scaled by velocity_scale."""
+    q0, q1 = np.asarray(q0, float), np.asarray(q1, float)
+    d = q1 - q0
+    dmax = float(np.max(np.abs(d)))
+    k = max(velocity_scale, 0.05)
+    # quintic s(tau) = 10t^3 - 15t^4 + 6t^5: peak speed 1.875 d/T, peak accel 5.77 d/T^2
+    T = max(1.875 * dmax / (VEL_MAX * k), np.sqrt(5.7735 * dmax / (ACC_MAX * k)), 0.5)
+    traj = JointTrajectory(joint_names=list(ARM))
+    n = max(2, int(np.ceil(T / dt)))
+    for i in range(1, n + 1):
+        tau = i / n
+        sp = 10 * tau ** 3 - 15 * tau ** 4 + 6 * tau ** 5
+        sv = (30 * tau ** 2 - 60 * tau ** 3 + 30 * tau ** 4) / T
+        sa = (60 * tau - 180 * tau ** 2 + 120 * tau ** 3) / T ** 2
+        t = tau * T
+        pt = JointTrajectoryPoint(positions=[float(v) for v in q0 + d * sp],
+                                  velocities=[float(v) for v in d * sv],
+                                  accelerations=[float(v) for v in d * sa])
+        pt.time_from_start = DurationMsg(sec=int(t), nanosec=int((t % 1) * 1e9))
+        traj.points.append(pt)
+    return traj
 
 
 def joint_distance(a: JointState, b: JointState) -> float:

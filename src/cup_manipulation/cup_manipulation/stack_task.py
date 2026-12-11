@@ -55,12 +55,15 @@ class PickPlacePlan:
 
     def __init__(self):
         self.grasp = None
+        self.above_js = None          # above the pre-grasp at carry height (None: not needed)
+        self.pregrasp_pose = None
         self.pregrasp_js = None
         self.grasp_pose = None
         self.lift_pose = None
         self.lift_js = None
         self.reorient_pose = None     # toppled only
         self.reorient_js = None
+        self.carry_stack_js = None    # over the stack at carry height
         self.above_stack_js = None
         self.above_stack_pose = None
         self.release_pose = None
@@ -172,6 +175,8 @@ class StackTask(Node):
         self.plan_pub = self.create_publisher(MarkerArray, '/grasp_plan', 1)
         self.wrist_pub = self.create_publisher(PoseArray, '/grasp_wrist_poses', 1)
         self.failed_xy = []
+        self.halted = False            # set when a held cup could not be set down safely
+        self._scene_cups, self._scene_stack = [], None
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
 
@@ -214,6 +219,9 @@ class StackTask(Node):
             self._scan_pose()
             self.get_logger().info('At the scan pose.')
             return
+        n = self.scene.clear_leftovers()
+        if n:
+            self.get_logger().info(f'Removed {n} cup/stack object(s) left in MoveIt by an earlier run')
         scan = self._scan_pose()
         self.scene.setup_static(self.table_z, self.gripper_model.length, self.gripper_width,
                                 self.camera_box, self.obstacles)
@@ -223,6 +231,7 @@ class StackTask(Node):
         picked, righted, table_set, just_stacked = 0, 0, False, False
         while rclpy.ok():
             if (picked > 0 or righted > 0) and not self.dry_run:
+                self._rise()
                 m.move_joints(scan)
             arr = self.fresh_cups()
             if arr is None:
@@ -283,11 +292,17 @@ class StackTask(Node):
                 picked += 1
                 self.get_logger().info(f'Stacked cup {picked}. Stack now {self.stack_count}.')
             else:
+                if self.halted:
+                    self.get_logger().error(
+                        'Stopped while holding a cup that could not be set down safely. '
+                        'Take it out of the gripper by hand (or toggle the gripper), then restart.')
+                    return
                 self._mark_failed(target, n_seen)
                 self._recover(scan)
             if self.max_cups and picked >= self.max_cups:
                 break
         if not self.dry_run:
+            self._rise()
             m.move_joints(scan)
         self.get_logger().info(f'Finished: {picked} cup(s) stacked'
                                + (f', {righted} righted in place.' if righted else '.'))
@@ -297,8 +312,10 @@ class StackTask(Node):
         if len(self.scan_joints) == 6:
             js.name, js.position = list(ARM_JOINTS), [float(v) for v in self.scan_joints]
             self.get_logger().info('Moving to scan_joints from config')
-            if not self.dry_run:
-                self.motion.move_joints(js)
+            if not self.dry_run and not self.motion.move_joints(js):
+                raise RuntimeError('Could not move to scan_joints (see the PTP message above). '
+                                   'Move the arm near the scan pose (pendant or freedrive), then '
+                                   'restart.')
             return js
         cur = self.motion.joint_state()
         d = dict(zip(cur.name, cur.position))
@@ -332,9 +349,10 @@ class StackTask(Node):
             stack_top = gg.stack_rim_z(self.table_z, self.cup_height, self.stack_count, self.pitch)
         else:
             stack_top = None                      # no stack yet: this cup starts it
-        self.scene.set_cups(self.table_z, [self._obstacle(c) for c in others],
-                            None if stack_top is None else
-                            (self.stack_xy, self.cup_rim_r + 0.005, stack_top - self.table_z))
+        self._scene_cups = [self._obstacle(c) for c in others]
+        self._scene_stack = (None if stack_top is None else
+                             (self.stack_xy, self.cup_rim_r + 0.005, stack_top - self.table_z))
+        self.scene.set_cups(self.table_z, self._scene_cups, self._scene_stack)
         g_model = self.gripper_model
         seed = self.motion.joint_state()
 
@@ -352,8 +370,19 @@ class StackTask(Node):
         for g in cands:
             p = PickPlacePlan()
             p.grasp = g
-            pre = g.wrist_pose(g_model, fingertip=g.pregrasp)
-            p.pregrasp_js = self.motion.ik(*pre, seed=seed)
+            # Free moves happen at carry height: PTP to straight above the pre-grasp, then a
+            # straight line down to it.
+            f_above = g.pregrasp.copy()
+            f_above[2] = max(f_above[2], self.table_z + self.carry_height)
+            pre_seed = seed
+            if f_above[2] > g.pregrasp[2] + 0.01:
+                p.above_js = self._ik_ptp(g.wrist_pose(g_model, fingertip=f_above), seed)
+                if p.above_js is None:
+                    fail('above-cup IK / clear path')
+                    continue
+                pre_seed = p.above_js
+            p.pregrasp_pose = g.wrist_pose(g_model, fingertip=g.pregrasp)
+            p.pregrasp_js = self.motion.ik(*p.pregrasp_pose, seed=pre_seed)
             if p.pregrasp_js is None:
                 fail('pre-grasp IK')
                 continue
@@ -374,7 +403,7 @@ class StackTask(Node):
             if cup.state == 'toppled':
                 rot_hold = gg.rotate_approach_down(g.rot)
                 p.reorient_pose = g.wrist_pose(g_model, fingertip=lift_f, rot=rot_hold)
-                p.reorient_js = self.motion.ik(*p.reorient_pose, seed=lift_js, attached=held)
+                p.reorient_js = self._ik_ptp(p.reorient_pose, lift_js, held)
                 if p.reorient_js is None:
                     fail('mouth-up IK')
                     continue
@@ -401,6 +430,18 @@ class StackTask(Node):
         self.get_logger().warn(f'No reachable grasp for {cup.state} cup at '
                                f'{np.round(cup.rim_center, 3)} ({len(cands)} candidates; '
                                f'failed at: {fails})')
+        return None
+
+    def _ik_ptp(self, pose, seed, attached=(), tries=4):
+        """IK for a pose that is reached by a PTP (joint-space) move from `seed`: keep only a
+        solution whose straight joint path from the seed is collision-free. IK restarts are
+        random, so a blocked solution is retried; None if no clear one is found."""
+        for _ in range(tries):
+            js = self.motion.ik(*pose, seed=seed, attached=attached)
+            if js is None:
+                return None
+            if self.motion.ptp_clear(seed, js, attached)[0]:
+                return js
         return None
 
     def _plan_setdown(self, p: PickPlacePlan, g: gg.Grasp, rot_hold: R, lift_f, seed, attached):
@@ -502,12 +543,23 @@ class StackTask(Node):
             f_rel = gg.place_fingertip(g, rot, [*self.stack_xy, rel_z])
             f_above = gg.place_fingertip(g, rot, [*self.stack_xy, above_z])
             above = g.wrist_pose(self.gripper_model, fingertip=f_above, rot=rot)
-            js = self.motion.ik(*above, seed=seed, attached=attached)
+            # Carry across at carry height, then straight down to above the stack.
+            f_carry = f_above.copy()
+            f_carry[2] = max(f_carry[2], self.table_z + self.carry_height)
+            carry_js, above_seed = None, seed
+            if f_carry[2] > f_above[2] + 0.01:
+                carry_js = self._ik_ptp(g.wrist_pose(self.gripper_model, fingertip=f_carry,
+                                                     rot=rot), seed, attached)
+                if carry_js is None:
+                    continue
+                above_seed = carry_js
+            js = self.motion.ik(*above, seed=above_seed, attached=attached)
             if js is None:
                 continue
             release = g.wrist_pose(self.gripper_model, fingertip=f_rel, rot=rot)
             if self.motion.ik(*release, seed=js) is None:   # arm checked; cup not modeled
                 continue
+            p.carry_stack_js = carry_js
             p.above_stack_js, p.above_stack_pose, p.release_pose = js, above, release
             p.fingertips += [f_above, f_rel]
             return True
@@ -523,8 +575,25 @@ class StackTask(Node):
         # it is lifted off the table (it rests on the table at the start of the lift) and taken
         # out just before lowering it into the stack (it is meant to go inside the top cup).
 
+        def to_pregrasp():
+            # The cup being picked is an obstacle until the straight-in approach, so the free
+            # move can't sweep the gripper through it.
+            self.scene.set_cups(self.table_z, self._scene_cups + [self._obstacle(target)],
+                                self._scene_stack)
+            try:
+                if p.above_js is None:
+                    return m.move_joints(p.pregrasp_js)
+                return m.move_joints(p.above_js) and m.move_linear([p.pregrasp_pose])
+            finally:
+                self.scene.set_cups(self.table_z, self._scene_cups, self._scene_stack)
+
+        def to_stack():
+            if p.carry_stack_js is None:
+                return m.move_joints(p.above_stack_js)
+            return m.move_joints(p.carry_stack_js) and m.move_linear([p.above_stack_pose])
+
         def lift():
-            ok = m.move_linear([p.lift_pose], 0.9) or m.move_joints(p.lift_js)
+            ok = m.move_linear([p.lift_pose], 0.9)
             if ok:
                 self.scene.attach_held(held)
             return ok
@@ -539,13 +608,16 @@ class StackTask(Node):
             return ok
 
         steps = [
-            ('pre-grasp', lambda: m.move_joints(p.pregrasp_js)),
+            ('pre-grasp', to_pregrasp),
             ('approach', lambda: m.move_linear([p.grasp_pose])),
             ('close', grip.close),
             ('lift', lift),
         ]
         if target.state == Cup.TOPPLED:
-            steps.append(('rotate mouth-up', lambda: m.move_linear([p.reorient_pose], 0.75)))
+            # Turn about the fingertips; if the straight version can't be done, the joint-space
+            # (PTP) version to the same pose. Both are fixed motions, checked before moving.
+            steps.append(('rotate mouth-up', lambda: m.move_linear([p.reorient_pose], 0.95)
+                          or m.move_joints(p.reorient_js)))
         if p.righting:
             steps += [
                 ('set down upright', lambda: self._lower_to(
@@ -555,7 +627,7 @@ class StackTask(Node):
             ]
             return self._run_steps(steps, g, target, release_and_detach)
         steps += [
-            ('to stack', lambda: m.move_joints(p.above_stack_js)),
+            ('to stack', to_stack),
             ('lower', lower),
             ('release', grip.open),
             ('retreat', lambda: m.move_linear([p.above_stack_pose], 0.9)),
@@ -646,7 +718,10 @@ class StackTask(Node):
             self.get_logger().warn(f'Setting the cup down {how} at {np.round(rim[:2], 3)}')
             ok = m.move_linear([g.wrist_pose(model, fingertip=f_down, rot=rot)], 0.9)
         if not ok:
-            self.get_logger().error('Could not set the cup down; releasing it where it is')
+            # Opening here would drop the cup from carry height. Keep holding and stop.
+            self.get_logger().error('Could not set the cup down safely; holding it and stopping')
+            self.halted = True
+            return
         self.gripper.open()
         self.scene.detach_cup()
         if ok:
@@ -655,10 +730,25 @@ class StackTask(Node):
             a = rot.apply([0, 0, 1])
             m.move_linear([g.wrist_pose(model, fingertip=f_down - 0.08 * a, rot=rot)], 0.5)
 
+    def _rise(self):
+        """Straight up to carry height (keeping the orientation) before a joint move, so the
+        move starts clear of the cups."""
+        pose = self._tool_pose()
+        if pose is None:
+            return
+        rot, f = pose
+        z = self.table_z + self.carry_height
+        if f[2] >= z - 0.01:
+            return
+        f_up = np.array([f[0], f[1], z])
+        pos = gg.wrist_position(f_up, rot, self.gripper_model.length)
+        self.motion.move_linear([(pos, rot.as_quat())], 0.5)
+
     def _recover(self, scan):
         """Back off safely: open, go up, return to the scan pose."""
         self.gripper.open()
         self.scene.detach_cup()
+        self._rise()
         if not self.motion.move_joints(scan):
             self.get_logger().error('Could not return to scan pose. Freedrive the arm and restart.')
 
