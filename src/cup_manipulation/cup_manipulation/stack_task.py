@@ -435,21 +435,29 @@ class StackTask(Node):
 
     def _ik_ptp(self, pose, seed, attached=(), tries=8, check_path=True):
         """IK for a pose that is reached by a PTP (joint-space) move from `seed`. Keep only a
-        solution that (1) keeps the arm's shape: same elbow side, and base, shoulder and elbow
-        each turning less than ~90 deg (a UR reaches most poses up to 8 ways; a flipped one
-        means a big sweeping move), and (2) has a collision-free straight joint path from the
+        solution that (1) keeps the arm's shape: the elbow bends to the same side, and the base
+        and shoulder each turn less than ~90 deg (a UR reaches most poses up to 8 ways; a
+        flipped one means a big sweeping move), and (2) has a collision-free straight joint path from the
         seed. IK restarts are random, so a rejected solution is retried; None if none passes."""
         a = dict(zip(seed.name, seed.position))
+        why = 'no IK solution'
         for _ in range(tries):
             js = self.motion.ik(*pose, seed=seed, attached=attached)
             if js is None:
-                return None
+                break
             b = dict(zip(js.name, js.position))
-            same_shape = (np.sign(b['elbow_joint']) == np.sign(a['elbow_joint'])
-                          and all(abs(b[j] - a[j]) < 1.6 for j in
-                                  ('shoulder_pan_joint', 'shoulder_lift_joint', 'elbow_joint')))
-            if same_shape and (not check_path or self.motion.ptp_clear(seed, js, attached)[0]):
-                return js
+            turns = {j: round(b[j] - a[j], 2) for j in ('shoulder_pan_joint', 'shoulder_lift_joint')}
+            if (np.sign(b['elbow_joint']) != np.sign(a['elbow_joint'])
+                    or max(abs(t) for t in turns.values()) >= 1.6):
+                why = f'arm would change shape (elbow {b["elbow_joint"]:.2f}, turns {turns})'
+                continue
+            if check_path:
+                ok, reason, _, _ = self.motion.ptp_clear(seed, js, attached)
+                if not ok:
+                    why = f'joint path {reason}'
+                    continue
+            return js
+        self.get_logger().info(f'   no usable arm configuration: {why}')
         return None
 
     def _plan_setdown(self, p: PickPlacePlan, g: gg.Grasp, rot_hold: R, lift_f, seed, attached):
