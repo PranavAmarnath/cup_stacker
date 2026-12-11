@@ -382,7 +382,8 @@ class StackTask(Node):
                     continue
                 pre_seed = p.above_js
             p.pregrasp_pose = g.wrist_pose(g_model, fingertip=g.pregrasp)
-            p.pregrasp_js = self.motion.ik(*p.pregrasp_pose, seed=pre_seed)
+            p.pregrasp_js = self._ik_ptp(p.pregrasp_pose, pre_seed,
+                                         check_path=p.above_js is None)
             if p.pregrasp_js is None:
                 fail('pre-grasp IK')
                 continue
@@ -394,7 +395,7 @@ class StackTask(Node):
             lift_f[2] = max(lift_f[2] + 0.05, self.table_z + self.carry_height)
             p.lift_pose = g.wrist_pose(g_model, fingertip=lift_f)
             held = [self._held_cup(g, target)]   # check every carrying pose with the cup on
-            lift_js = self.motion.ik(*p.lift_pose, seed=p.pregrasp_js, attached=held)
+            lift_js = self._ik_ptp(p.lift_pose, p.pregrasp_js, held, check_path=False)
             if lift_js is None:
                 fail('lift IK')
                 continue
@@ -432,15 +433,22 @@ class StackTask(Node):
                                f'failed at: {fails})')
         return None
 
-    def _ik_ptp(self, pose, seed, attached=(), tries=4):
-        """IK for a pose that is reached by a PTP (joint-space) move from `seed`: keep only a
-        solution whose straight joint path from the seed is collision-free. IK restarts are
-        random, so a blocked solution is retried; None if no clear one is found."""
+    def _ik_ptp(self, pose, seed, attached=(), tries=8, check_path=True):
+        """IK for a pose that is reached by a PTP (joint-space) move from `seed`. Keep only a
+        solution that (1) keeps the arm's shape: same elbow side, and base, shoulder and elbow
+        each turning less than ~90 deg (a UR reaches most poses up to 8 ways; a flipped one
+        means a big sweeping move), and (2) has a collision-free straight joint path from the
+        seed. IK restarts are random, so a rejected solution is retried; None if none passes."""
+        a = dict(zip(seed.name, seed.position))
         for _ in range(tries):
             js = self.motion.ik(*pose, seed=seed, attached=attached)
             if js is None:
                 return None
-            if self.motion.ptp_clear(seed, js, attached)[0]:
+            b = dict(zip(js.name, js.position))
+            same_shape = (np.sign(b['elbow_joint']) == np.sign(a['elbow_joint'])
+                          and all(abs(b[j] - a[j]) < 1.6 for j in
+                                  ('shoulder_pan_joint', 'shoulder_lift_joint', 'elbow_joint')))
+            if same_shape and (not check_path or self.motion.ptp_clear(seed, js, attached)[0]):
                 return js
         return None
 
@@ -553,7 +561,7 @@ class StackTask(Node):
                 if carry_js is None:
                     continue
                 above_seed = carry_js
-            js = self.motion.ik(*above, seed=above_seed, attached=attached)
+            js = self._ik_ptp(above, above_seed, attached, check_path=carry_js is None)
             if js is None:
                 continue
             release = g.wrist_pose(self.gripper_model, fingertip=f_rel, rot=rot)
