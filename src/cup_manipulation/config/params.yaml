@@ -74,6 +74,7 @@
     pregrasp_standoff: 0.08       # straight-line approach length
     max_base_turn_deg: 70.0       # hard limit: the base never turns more than this from the scan
                                   # pose (every cup spot and the stack are within ~50 deg)
+    setdown_y_min: 0.48           # righted cups set down at least this far out (camera view)
     camera_blind_radius: 0.12     # righted cups are not set down this close to the point under
                                   # the camera (it sees only the rim there and can miss the cup)
     toppled_extra_lift: 0.12      # toppled cups lifted this much higher, room to swing mouth-up

@@ -153,6 +153,8 @@ class StackTask(Node):
         # the thin rim, so it may miss it: righted cups are never set down within this radius.
         self.camera_blind_radius = float(dp('camera_blind_radius', 0.12).value)
         self.cam_xy = None
+        # Righted cups are set down at least this far from the robot (y), well inside the view.
+        self.setdown_y_min = float(dp('setdown_y_min', 0.48).value)
         self.settle = float(dp('settle_time', 1.0).value)
         self.scan_joints = list(dp('scan_joints', [0.0]).value)
         self.camera_box = (list(dp('camera_box_size', [0.10, 0.08, 0.06]).value),
@@ -582,7 +584,7 @@ class StackTask(Node):
                    (0.15, 0), (-0.15, 0), (0, 0.15), (0.15, 0.10), (-0.15, 0.10)]]
         for sx, sy in spots:
             x = float(np.clip(sx, x0 + m, x1 - m))
-            y = float(np.clip(sy, y0 + m, y1 - m))
+            y = float(np.clip(sy, max(y0 + m, self.setdown_y_min), y1 - m))
             if (np.linalg.norm(np.array([x, y]) - self.stack_xy) < 0.12 + r
                     or self._in_zone((x, y), self.stack_zone, margin=r)):
                 reasons.append('stack')
@@ -706,7 +708,10 @@ class StackTask(Node):
             try:
                 if p.above_js is None:
                     return m.move_joints(p.pregrasp_js)
-                return m.move_joints(p.above_js) and m.move_linear([p.pregrasp_pose])
+                # Down to the pre-grasp: a straight line, or (still in open air above the cups)
+                # the planned joint move to the same pose; both checked before moving.
+                return m.move_joints(p.above_js) and (m.move_linear([p.pregrasp_pose])
+                                                      or m.move_joints(p.pregrasp_js))
             finally:
                 self.scene.set_cups(self.table_z, self._scene_cups, self._scene_stack)
 
