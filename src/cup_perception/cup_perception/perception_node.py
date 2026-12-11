@@ -15,7 +15,7 @@ import os
 import time
 from dataclasses import replace
 import cv2
-from cup_perception.cup_detector import UNKNOWN, refit_toppled
+from cup_perception.cup_detector import UNKNOWN, refit_toppled, refit_upright
 
 import numpy as np
 import rclpy
@@ -156,7 +156,8 @@ class CupPerception(Node):
         if hsv is not None and len(hsv) == len(pts):
             h, s, v = hsv[:, 0], hsv[:, 1], hsv[:, 2]
             red = ((h <= 10) | (h >= 170)) & (s >= 100) & (v >= 50)   # red wraps around hue 0
-            cups = [self.check_red(c, pts, red, hm, table_z) for c in cups]
+            white = (s <= 40) & (v >= 170)                               # inside and rolled lip
+            cups = [self.check_color(c, pts, red, white, hm, table_z) for c in cups]
         if abs(table_z - self.params.table_z_prior) > 0.015:
             self.get_logger().warn(
                 f'Measured table z {table_z:.3f} differs from table_z param '
@@ -223,19 +224,46 @@ class CupPerception(Node):
         rgb = np.stack([(packed >> 16) & 255, (packed >> 8) & 255, packed & 255], axis=1).astype(np.uint8)
         return cv2.cvtColor(rgb.reshape(-1, 1, 3), cv2.COLOR_RGB2HSV).reshape(-1, 3)
 
-    def check_red(self, c, pts, red, hm, table_z, red_min=0.5):
-        if c.state != UPRIGHT:
+    def check_color(self, c, pts, red, white, hm, table_z, red_min=0.5, white_min=0.5):
+        """Solo cups are red outside, white inside and on the rolled lip. Seen from above:
+        - upright cup: mostly white (inside, lip). A blob called toppled that is mostly white
+          is an upright cup.
+        - cup on its side: mostly red (outer wall). A blob called upright that is mostly red is
+          re-fit as toppled.
+        - on a toppled cup the white (lip, a bit of the inside) is at the opening end. If it
+          is on the end the taper fit called the base, the cup's direction is flipped."""
+        near = ((np.linalg.norm(pts[:, :2] - c.footprint_xy, axis=1) < c.footprint_radius)
+                & (pts[:, 2] > table_z + 0.02))
+        n = np.count_nonzero(near)
+        if n < 50:
             return c
-        near = ((np.linalg.norm(pts[:, :2] - c.footprint_xy, axis=1) < c.footprint_radius) & (pts[:, 2] > table_z + 0.02))
-        if np.count_nonzero(near) < 50:
+        red_frac = np.count_nonzero(red & near) / n
+        white_frac = np.count_nonzero(white & near) / n
+        self.get_logger().info(f'Cup at {np.round(c.footprint_xy, 3)} ({c.state}): '
+                               f'{red_frac:.0%} red, {white_frac:.0%} white',
+                               throttle_duration_sec=1.0)
+        if c.state == UPRIGHT and red_frac >= red_min:
+            t = refit_toppled(c, hm, table_z, self.params)
+            if t is None:
+                return c
+            c = t
+        elif c.state == TOPPLED and white_frac >= white_min:
+            u = refit_upright(c, hm, table_z, self.params)
+            return u if u is not None else c
+        if c.state != TOPPLED:
             return c
-        red_frac = np.count_nonzero(red & near) / np.count_nonzero(near)
-        self.get_logger().info(f'Cup at {np.round(c.footprint_xy, 3)}: {red_frac:.0%} red', throttle_duration_sec=1.0)
-        if red_frac < red_min:
+        w = white & near
+        if np.count_nonzero(w) < 20:
             return c
-        t = refit_toppled(c, hm, table_z, self.params)
-        return t if t is not None else c
-
+        u_xy = np.asarray(c.axis[:2], float)
+        u_xy = u_xy / (np.linalg.norm(u_xy) + 1e-9)
+        if float((pts[w, :2].mean(axis=0) - c.footprint_xy) @ u_xy) < -0.02:
+            f = refit_toppled(c, hm, table_z, self.params, force_dir=-u_xy)
+            if f is not None:
+                self.get_logger().info(f'Cup at {np.round(c.footprint_xy, 3)}: the white lip is '
+                                       'at the other end; flipped which end is the opening')
+                return f
+        return c
 
 def main(args=None):
     rclpy.init(args=args)

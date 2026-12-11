@@ -74,6 +74,7 @@
     pregrasp_standoff: 0.08       # straight-line approach length
     max_base_turn_deg: 70.0       # hard limit: the base never turns more than this from the scan
                                   # pose (every cup spot and the stack are within ~50 deg)
+    toppled_extra_lift: 0.12      # toppled cups lifted this much higher, room to swing mouth-up
     carry_height: 0.30            # fingertip height above the table while carrying
     release_clearance: 0.01
     # Toppled cups: right_in_place = turn mouth-up, set it down upright on the table, then stack it on a later pass as

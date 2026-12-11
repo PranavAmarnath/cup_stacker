@@ -63,6 +63,7 @@ class PickPlacePlan:
         self.lift_js = None
         self.reorient_pose = None     # toppled only
         self.reorient_js = None
+        self.wrist_turn = False       # mouth-up is a single wrist-joint turn
         self.carry_stack_js = None    # over the stack at carry height
         self.above_stack_js = None
         self.above_stack_pose = None
@@ -137,6 +138,8 @@ class StackTask(Node):
         
         self.standoff = float(dp('pregrasp_standoff', 0.08).value)
         self.carry_height = float(dp('carry_height', 0.30).value)
+        # Toppled cups are lifted this much higher, so they can swing down mouth-up.
+        self.toppled_extra_lift = float(dp('toppled_extra_lift', 0.12).value)
         self.release_clearance = float(dp('release_clearance', 0.01).value)
         self.min_conf = float(dp('min_confidence', 0.3).value)
         self.toppled_mode = str(dp('toppled_mode', 'right_in_place').value)
@@ -233,7 +236,11 @@ class StackTask(Node):
         while rclpy.ok():
             if (picked > 0 or righted > 0) and not self.dry_run:
                 self._rise()
-                m.move_joints(scan)
+                if not m.move_joints(scan):
+                    self.get_logger().error('Could not get back to the scan pose; stopping so it '
+                                            "doesn't look at the table from the wrong place. "
+                                            'Move the arm near the scan pose, then restart.')
+                    return
             arr = self.fresh_cups()
             if arr is None:
                 self.get_logger().error('No fresh /cups. Is cup_perception running?')
@@ -396,6 +403,8 @@ class StackTask(Node):
                 continue
             lift_f = g.fingertip.copy()
             lift_f[2] = max(lift_f[2] + 0.05, self.table_z + self.carry_height)
+            if cup.state == 'toppled':
+                lift_f[2] += self.toppled_extra_lift   # room for the cup to swing down mouth-up
             p.lift_pose = g.wrist_pose(g_model, fingertip=lift_f)
             held = [self._held_cup(g, target)]   # check every carrying pose with the cup on
             lift_js = self._ik_ptp(p.lift_pose, p.pregrasp_js, held, check_path=False)
@@ -405,14 +414,22 @@ class StackTask(Node):
             p.lift_js = lift_js
             rot_hold = g.rot
             if cup.state == 'toppled':
-                rot_hold = gg.rotate_approach_down(g.rot)
-                p.reorient_pose = g.wrist_pose(g_model, fingertip=lift_f, rot=rot_hold)
-                p.reorient_js = self._ik_ptp(p.reorient_pose, lift_js, held)
-                if p.reorient_js is None:
-                    fail('mouth-up IK')
-                    continue
+                # First choice: turn a single wrist joint (one joint, the same motion every time).
+                turn = self._plan_wrist_turn(g, lift_js, held)
+                if turn is not None:
+                    p.reorient_js, rot_hold, hang_f = turn
+                    p.reorient_pose = g.wrist_pose(g_model, fingertip=hang_f, rot=rot_hold)
+                    p.wrist_turn = True
+                else:   # otherwise: turn about the fingertips
+                    rot_hold, hang_f = gg.rotate_approach_down(g.rot), lift_f
+                    p.reorient_pose = g.wrist_pose(g_model, fingertip=lift_f, rot=rot_hold)
+                    p.reorient_js = self._ik_ptp(p.reorient_pose, lift_js, held)
+                    if p.reorient_js is None:
+                        fail('mouth-up IK')
+                        continue
                 if self.toppled_mode == 'right_in_place':
-                    why = self._plan_setdown(p, g, rot_hold, lift_f, p.reorient_js, held)
+                    why = self._plan_setdown(p, g, rot_hold, hang_f, p.reorient_js, held,
+                                             prefer_xy=np3(target.footprint_center)[:2])
                     if why:
                         fail(why)
                         continue
@@ -434,6 +451,55 @@ class StackTask(Node):
         self.get_logger().warn(f'No reachable grasp for {cup.state} cup at '
                                f'{np.round(cup.rim_center, 3)} ({len(cands)} candidates; '
                                f'failed at: {fails})')
+        return None
+
+    def _plan_wrist_turn(self, g: gg.Grasp, lift_js, held, min_up=0.94):
+        """Mouth-up by turning only the wrist (wrist 1, fine-tuned with wrist 2) from the lift
+        pose; base, shoulder and elbow stay still. Searches the angles that point the held cup
+        closest to straight up; accepted if within ~20 deg of vertical (cos 20 = 0.94) and the
+        turn is collision-free with the cup in hand. Returns (joints, wrist rotation,
+        fingertip position) or None."""
+        L = self.gripper_model.length
+        base = dict(zip(lift_js.name, lift_js.position))
+
+        def try_angles(d1, d2):
+            q = dict(base)
+            q['wrist_1_joint'] += d1
+            q['wrist_2_joint'] += d2
+            if max(abs(q['wrist_1_joint']), abs(q['wrist_2_joint'])) > 2 * np.pi:
+                return None
+            js = JointState(name=list(q), position=[float(v) for v in q.values()])
+            fk = self.motion.fk(js)
+            if fk is None:
+                return None
+            rot = R.from_quat(fk[1])
+            return gg.held_cup_axis(g, rot)[2], js, rot, fk[0]
+
+        deg = np.radians
+        coarse = [r for d1 in deg(np.arange(-150, 151, 5)) if (r := try_angles(d1, 0.0))]
+        if not coarse:
+            return None
+        coarse.sort(key=lambda r: -r[0])
+        cands = []
+        for up, js, _, _ in coarse[:3]:            # refine the best few with wrist 2
+            d1 = dict(zip(js.name, js.position))['wrist_1_joint'] - base['wrist_1_joint']
+            for d1f in deg(np.arange(-4, 5, 2)):
+                for d2 in deg(np.arange(-40, 41, 5)):
+                    r = try_angles(d1 + d1f, d2)
+                    if r and r[0] >= min_up:
+                        cands.append(r)
+        cands.sort(key=lambda r: -r[0])
+        if not cands:
+            self.get_logger().info(f'   wrist-only turn: cup gets at best {coarse[0][0]:.2f} up '
+                                   f'(need {min_up})')
+            return None
+        for up, js, rot, pos in cands[:6]:
+            ok, why, _, _ = self.motion.ptp_clear(lift_js, js, held)
+            if ok:
+                self.get_logger().info(f'   wrist-only turn: cup {np.degrees(np.arccos(up)):.0f} '
+                                       'deg from vertical')
+                return js, rot, pos + L * rot.apply([0.0, 0.0, 1.0])
+            self.get_logger().info(f'   wrist-only turn blocked: {why}')
         return None
 
     def _ik_ptp(self, pose, seed, attached=(), tries=8, check_path=True):
@@ -463,7 +529,8 @@ class StackTask(Node):
         self.get_logger().info(f'   no usable arm configuration: {why}')
         return None
 
-    def _plan_setdown(self, p: PickPlacePlan, g: gg.Grasp, rot_hold: R, lift_f, seed, attached):
+    def _plan_setdown(self, p: PickPlacePlan, g: gg.Grasp, rot_hold: R, lift_f, seed, attached,
+                      prefer_xy=None):
         """right_in_place: put the mouth-up cup down upright on the table. First choice: straight
         below where it hangs, moved inside the workspace if needed (a cup that lay facing the
         robot near the workspace edge would otherwise land where the camera can't see it). If
@@ -479,10 +546,14 @@ class StackTask(Node):
         a = rot_hold.apply([0, 0, 1])                                     # tool axis (down)
         z_rim = self.table_z + self.cup_height + self.release_clearance
         reasons = []
-        for dx, dy in [(0, 0), (0, 0.05), (0.05, 0), (-0.05, 0), (0.05, 0.05), (-0.05, 0.05),
-                       (0, 0.10), (0.10, 0), (-0.10, 0), (0, -0.05)]:
-            x = float(np.clip(hang[0] + dx, x0 + m, x1 - m))
-            y = float(np.clip(hang[1] + dy, y0 + m, y1 - m))
+        # First choice: where the cup was lying (clear, and well inside the camera view).
+        spots = [] if prefer_xy is None else [(float(prefer_xy[0]), float(prefer_xy[1]))]
+        spots += [(hang[0] + dx, hang[1] + dy) for dx, dy in
+                  [(0, 0), (0, 0.05), (0.05, 0), (-0.05, 0), (0.05, 0.05), (-0.05, 0.05),
+                   (0, 0.10), (0.10, 0), (-0.10, 0), (0, -0.05)]]
+        for sx, sy in spots:
+            x = float(np.clip(sx, x0 + m, x1 - m))
+            y = float(np.clip(sy, y0 + m, y1 - m))
             if (np.linalg.norm(np.array([x, y]) - self.stack_xy) < 0.12 + r
                     or self._in_zone((x, y), self.stack_zone, margin=r)):
                 reasons.append('stack')
@@ -637,8 +708,11 @@ class StackTask(Node):
             # current orientation, and a cup released up to ~20 deg from vertical still lands
             # upright. If even that can't be done, the joint-space (PTP) move to the planned
             # pose. Both are fixed motions, checked before moving.
-            steps.append(('rotate mouth-up', lambda: m.move_linear([p.reorient_pose], 0.75)
-                          or m.move_joints(p.reorient_js)))
+            if p.wrist_turn:     # one wrist joint turns; checked with the cup in hand
+                steps.append(('rotate mouth-up (wrist)', lambda: m.move_joints(p.reorient_js)))
+            else:
+                steps.append(('rotate mouth-up', lambda: m.move_linear([p.reorient_pose], 0.75)
+                              or m.move_joints(p.reorient_js)))
         if p.righting:
             steps += [
                 ('set down upright', lambda: self._lower_to(

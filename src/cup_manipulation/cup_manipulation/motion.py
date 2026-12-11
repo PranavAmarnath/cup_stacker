@@ -21,7 +21,7 @@ from builtin_interfaces.msg import Duration as DurationMsg
 from control_msgs.action import FollowJointTrajectory
 from controller_manager_msgs.srv import SwitchController
 from geometry_msgs.msg import Pose, PoseStamped
-from moveit_msgs.srv import GetCartesianPath, GetPositionIK, GetStateValidity
+from moveit_msgs.srv import GetCartesianPath, GetPositionFK, GetPositionIK, GetStateValidity
 from rclpy.action import ActionClient
 from rclpy.callback_groups import ReentrantCallbackGroup
 from sensor_msgs.msg import JointState
@@ -71,6 +71,7 @@ class Motion:
         self.ik_cli = node.create_client(GetPositionIK, '/compute_ik', callback_group=cb)
         self.valid_cli = node.create_client(GetStateValidity, '/check_state_validity',
                                             callback_group=cb)
+        self.fk_cli = node.create_client(GetPositionFK, '/compute_fk', callback_group=cb)
         self.cart_cli = node.create_client(GetCartesianPath, '/compute_cartesian_path',
                                            callback_group=cb)
         self.switch_cli = node.create_client(SwitchController,
@@ -98,7 +99,7 @@ class Motion:
 
     def wait_for_servers(self, timeout=10.0):
         for cli, name in [(self.ik_cli, '/compute_ik'), (self.valid_cli, '/check_state_validity'),
-                          (self.cart_cli, '/compute_cartesian_path')]:
+                          (self.fk_cli, '/compute_fk'), (self.cart_cli, '/compute_cartesian_path')]:
             if not cli.wait_for_service(timeout_sec=timeout):
                 raise RuntimeError(f'{name} not available. Make sure MoveIt is running.')
 
@@ -142,6 +143,19 @@ class Motion:
             return None
         return nearest_equivalent(res.solution.joint_state, r.robot_state.joint_state)
 
+    def fk(self, js: JointState):
+        """Forward kinematics: wrist_3_link (position, quaternion xyzw) in base_link, or None."""
+        req = GetPositionFK.Request()
+        req.header.frame_id = BASE
+        req.fk_link_names = [IK_LINK]
+        req.robot_state.joint_state = js
+        res = wait_future(self.fk_cli.call_async(req), 5.0)
+        if res is None or res.error_code.val != res.error_code.SUCCESS or not res.pose_stamped:
+            return None
+        q = res.pose_stamped[0].pose
+        return (np.array([q.position.x, q.position.y, q.position.z]),
+                np.array([q.orientation.x, q.orientation.y, q.orientation.z, q.orientation.w]))
+
     def state_valid(self, positions, attached=()):
         """Collision check of one arm configuration (ARM order) against MoveIt's planning
         scene, including the attached gripper/camera boxes and a held cup. (ok, reason)."""
@@ -165,12 +179,13 @@ class Motion:
             return True
         return abs(wrap(pan - self.base_center)) <= self.base_window
 
-    def ptp_clear(self, start: JointState, goal: JointState, attached=(), step=0.02):
+    def ptp_clear(self, start: JointState, goal: JointState, attached=(), step=0.02,
+                  goal_q=None):
         """Is the straight joint-space path from start to goal allowed and collision-free?
         Checked every `step` rad of the largest joint change. Returns (ok, reason, q0, q1)."""
         a, b = dict(zip(start.name, start.position)), dict(zip(goal.name, goal.position))
         q0 = np.array([a[n] for n in ARM])
-        q1 = shortest_goal(q0, np.array([b[n] for n in ARM]))
+        q1 = shortest_goal(q0, np.array([b[n] for n in ARM])) if goal_q is None else goal_q
         # The base moves steadily from q0 to q1, so checking the goal is enough (a start outside
         # the window is allowed, so the arm can always move back into it).
         if not self.base_ok(q1[0]):
@@ -187,9 +202,24 @@ class Motion:
         """Point-to-point joint move: every joint goes straight from where it is to its target
         value, all starting and finishing together. Checked for collisions before moving and
         refused (no detour) if anything is hit."""
-        ok, why, q0, q1 = self.ptp_clear(self.joint_state(), target)
+        start = self.joint_state()
+        ok, why, q0, q1 = self.ptp_clear(start, target)
         if float(np.max(np.abs(q1 - q0))) < 1e-3:
             return True
+        if not ok:
+            # A joint about half a turn off can go either way round; try the other way.
+            for i, n in enumerate(ARM):
+                if abs(q1[i] - q0[i]) < 2.5:
+                    continue
+                alt = q1.copy()
+                alt[i] += -2 * np.pi if alt[i] > q0[i] else 2 * np.pi
+                if abs(alt[i]) > JOINT_LIMITS.get(n, 2 * np.pi):
+                    continue
+                ok2, _, _, _ = self.ptp_clear(start, target, goal_q=alt)
+                if ok2:
+                    self.log.info(f'PTP: turning {n} the other way round')
+                    ok, q1 = True, alt
+                    break
         if not ok:
             self.log.error(f'PTP move {why}; not moving. From {np.round(q0, 2).tolist()} '
                            f'to {np.round(q1, 2).tolist()}')

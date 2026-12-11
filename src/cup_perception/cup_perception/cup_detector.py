@@ -287,7 +287,7 @@ def _upright_pose(cnt, hm, xy, h, h_top, table_z, p, enc_xy, r_enc, feats, from_
                         float(np.clip(conf, 0, 1)), c_xy, r_enc, cnt, feats)
 
 
-def _toppled_pose(xy, h, table_z, p, cnt, enc_xy, r_enc, feats, n_bins=12):
+def _toppled_pose(xy, h, table_z, p, cnt, enc_xy, r_enc, feats, n_bins=12, force_dir=None):
     """Cup on its side. PCA gives the long axis; the rim end is wider and taller."""
     mean = xy.mean(axis=0)
     cov = np.cov((xy - mean).T)
@@ -318,6 +318,8 @@ def _toppled_pose(xy, h, table_z, p, cnt, enc_xy, r_enc, feats, n_bins=12):
     slope_h = np.polyfit(centers[core], heights[core], 1)[0]
     score = slope_w + slope_h            # > 0 means rim is at +s
     sign = 1.0 if score > 0 else -1.0
+    if force_dir is not None:            # the opening's side is known (e.g. from color)
+        sign = 1.0 if float(np.dot(e1, force_dir)) > 0 else -1.0
     u_xy = sign * e1
 
     # Rim end: average the last two bins on the rim side.
@@ -343,11 +345,29 @@ def _toppled_pose(xy, h, table_z, p, cnt, enc_xy, r_enc, feats, n_bins=12):
     return CupDetection(TOPPLED, np.array([rim_xy[0], rim_xy[1], rim_z]), axis, rim_r,
                         length, spec.name, conf, mean, r_enc, cnt, feats)
 
-def refit_toppled(det, hm, table_z, p):
+def _blob_cells(det, hm):
     region = np.zeros(hm.h.shape, np.uint8)
     cv2.drawContours(region, [det.contour_px], -1, 1, thickness=-1)
     rows, cols = np.nonzero(region)
-    return _toppled_pose(hm.px_to_xy(cols, rows), hm.h[rows, cols], table_z, p, det.contour_px, det.footprint_xy, det.footprint_radius, dict(det.features))
+    return hm.px_to_xy(cols, rows), hm.h[rows, cols]
+
+
+def refit_toppled(det, hm, table_z, p, force_dir=None):
+    """Re-fit a blob as a cup on its side. force_dir: an xy direction pointing toward the
+    opening, to override which end the taper says is open."""
+    xy, h = _blob_cells(det, hm)
+    return _toppled_pose(xy, h, table_z, p, det.contour_px, det.footprint_xy,
+                         det.footprint_radius, dict(det.features), force_dir=force_dir)
+
+
+def refit_upright(det, hm, table_z, p):
+    """Re-fit a blob as an upright cup (rim circle from the tallest cells)."""
+    xy, h = _blob_cells(det, hm)
+    if len(h) == 0:
+        return None
+    h_top = float(np.percentile(h, 95))
+    return _upright_pose(det.contour_px, hm, xy, h, h_top, table_z, p, det.footprint_xy,
+                         det.footprint_radius, dict(det.features), from_outline=False, conf=0.9)
 
 # ----------------------------------------------------------------------------
 # Debug drawing
