@@ -1,0 +1,3 @@
+ros2 launch cup_manipulation bringup.launch.py task:=false
+P=$(ros2 pkg prefix cup_manipulation)/share/cup_manipulation/config/params.yaml
+ros2 run cup_manipulation stack_task --ros-args --params-file $P -p phase:=all_cups
