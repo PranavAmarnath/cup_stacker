@@ -661,6 +661,10 @@ class StackTask(Node):
                     self.get_logger().warn('Could not lower onto the stack; releasing above it')
                     release_and_detach()
                 return False
+            js = self.motion.joint_state()
+            q = dict(zip(js.name, js.position))
+            self.get_logger().info(f'   joints after {name}: '
+                                   f'{[round(q[j], 2) for j in ARM_JOINTS]}')
             if name == 'close':
                 holding = True
             elif name == 'release':

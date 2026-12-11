@@ -29,3 +29,13 @@ def test_ptp_profile(scale):
     s = (q[:, moving] - q0[moving]) / (q1 - q0)[moving]
     assert np.allclose(q[:, ~moving], q0[~moving])
     assert np.allclose(s, s[:, :1], atol=1e-9) and s.min() >= -1e-9 and s.max() <= 1 + 1e-9
+
+
+def test_shortest_goal_no_full_turns():
+    from cup_manipulation.motion import shortest_goal
+    q0 = np.array([-2.12, 4.23, -1.34, -1.32, 1.57, 4.16])     # readings a full turn off
+    q1 = np.array([4.71, -1.79, -1.00, -1.93, 1.57, -3.14])    # scan_joints
+    g = shortest_goal(q0, q1)
+    assert np.all(np.abs(g - q0) < np.pi)                       # no joint turns half a circle+
+    assert np.allclose(np.mod(g - q1 + np.pi, 2 * np.pi) - np.pi, 0)   # same pose
+    assert abs(g[2]) <= np.pi                                   # elbow stays within +/-pi

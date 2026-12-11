@@ -160,7 +160,7 @@ class Motion:
         `step` rad of the largest joint change. Returns (ok, reason, q0, q1)."""
         a, b = dict(zip(start.name, start.position)), dict(zip(goal.name, goal.position))
         q0 = np.array([a[n] for n in ARM])
-        q1 = np.array([b[n] for n in ARM])
+        q1 = shortest_goal(q0, np.array([b[n] for n in ARM]))
         n = int(np.ceil(float(np.max(np.abs(q1 - q0))) / step))
         for k in range(1, n + 1):
             ok, why = self.state_valid(q0 + (q1 - q0) * k / n, attached)
@@ -200,6 +200,15 @@ class Motion:
         if res is None:
             return None, 0.0
         traj = res.solution.joint_trajectory
+        if len(traj.points) > 0:
+            # The path must start where the arm is (no full-turn jump at the first point).
+            now = dict(zip(*(lambda js: (js.name, js.position))(self.joint_state())))
+            first = dict(zip(traj.joint_names, traj.points[0].positions))
+            jump0 = max(abs(first[n] - now[n]) for n in first if n in now)
+            if jump0 > self.max_joint_jump:
+                self.log.error(f'Cartesian path starts {jump0:.2f} rad away from the arm; '
+                               'not using it')
+                return None, 0.0
         # jump_threshold 0 disables MoveIt's own check, so an IK branch flip between two
         # waypoints would execute as a fast wrist swing. Reject those paths.
         if len(traj.points) > 1:
@@ -309,6 +318,17 @@ def nearest_equivalent(sol: JointState, seed: JointState, margin: float = 0.5) -
         out.append(float(q))
     sol.position = out
     return sol
+
+
+def shortest_goal(q0, q1):
+    """Per joint, the goal angle q1 or q1 +/- 2pi nearest the start q0, within the joint limits:
+    the same pose, reached without turning a joint a full circle."""
+    out = np.array(q1, float)
+    for i, n in enumerate(ARM):
+        lim = JOINT_LIMITS.get(n, 2 * np.pi)
+        opts = [q1[i] + 2 * np.pi * k for k in (-1, 0, 1) if abs(q1[i] + 2 * np.pi * k) <= lim]
+        out[i] = min(opts, key=lambda o: abs(o - q0[i]))
+    return out
 
 
 def ptp_trajectory(q0, q1, velocity_scale=1.0, dt=0.02) -> JointTrajectory:
