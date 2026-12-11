@@ -633,9 +633,11 @@ class StackTask(Node):
             ('lift', lift),
         ]
         if target.state == Cup.TOPPLED:
-            # Turn about the fingertips; if the straight version can't be done, the joint-space
-            # (PTP) version to the same pose. Both are fixed motions, checked before moving.
-            steps.append(('rotate mouth-up', lambda: m.move_linear([p.reorient_pose], 0.95)
+            # Turn about the fingertips. 75% of the turn is enough: the set-down keeps the
+            # current orientation, and a cup released up to ~20 deg from vertical still lands
+            # upright. If even that can't be done, the joint-space (PTP) move to the planned
+            # pose. Both are fixed motions, checked before moving.
+            steps.append(('rotate mouth-up', lambda: m.move_linear([p.reorient_pose], 0.75)
                           or m.move_joints(p.reorient_js)))
         if p.righting:
             steps += [
