@@ -149,6 +149,10 @@ class StackTask(Node):
         self.ws = (float(dp('workspace_x_min', -0.27).value), float(dp('workspace_x_max', 0.30).value),
                    float(dp('workspace_y_min', 0.45).value), float(dp('workspace_y_max', 0.82).value))
         self.righted_xy = []
+        # Straight below the camera at the scan pose it looks INTO an upright cup and sees only
+        # the thin rim, so it may miss it: righted cups are never set down within this radius.
+        self.camera_blind_radius = float(dp('camera_blind_radius', 0.12).value)
+        self.cam_xy = None
         self.settle = float(dp('settle_time', 1.0).value)
         self.scan_joints = list(dp('scan_joints', [0.0]).value)
         self.camera_box = (list(dp('camera_box_size', [0.10, 0.08, 0.06]).value),
@@ -245,6 +249,8 @@ class StackTask(Node):
             if arr is None:
                 self.get_logger().error('No fresh /cups. Is cup_perception running?')
                 return
+            if self.cam_xy is None:
+                self.cam_xy = self._camera_xy()
             if not table_set:
                 self.table_z = arr.table_z + self.z_offset
                 self.scene.setup_static(self.table_z, self.gripper_model.length,
@@ -401,22 +407,44 @@ class StackTask(Node):
             if self.motion.ik(*p.grasp_pose, seed=p.pregrasp_js) is None:
                 fail('grasp IK')
                 continue
+            held = [self._held_cup(g, target)]   # check every carrying pose with the cup on
             lift_f = g.fingertip.copy()
             lift_f[2] = max(lift_f[2] + 0.05, self.table_z + self.carry_height)
-            if cup.state == 'toppled':
-                lift_f[2] += self.toppled_extra_lift   # room for the cup to swing down mouth-up
-            p.lift_pose = g.wrist_pose(g_model, fingertip=lift_f)
-            held = [self._held_cup(g, target)]   # check every carrying pose with the cup on
-            lift_js = self._ik_ptp(p.lift_pose, p.pregrasp_js, held, check_path=False)
+            rot_hold, turn = g.rot, None
+            # Toppled: lift only as high as the wrist-only mouth-up turn needs (0, half or all of
+            # toppled_extra_lift), so cups close to the robot don't get lifted out of reach.
+            extras = ([0.0, self.toppled_extra_lift / 2, self.toppled_extra_lift]
+                      if cup.state == 'toppled' else [0.0])
+            lift_js = None
+            for extra in extras:
+                f = lift_f.copy()
+                f[2] += extra
+                js = self._ik_ptp(g.wrist_pose(g_model, fingertip=f), p.pregrasp_js, held,
+                                  check_path=False)
+                if js is None:
+                    break                          # higher won't be reachable either
+                if lift_js is None or cup.state == 'toppled':
+                    lift_js, p.lift_pose, lift_f_used = js, g.wrist_pose(g_model, fingertip=f), f
+                if cup.state != 'toppled':
+                    break
+                turn = self._plan_wrist_turn(g, js, held)
+                if turn is not None:
+                    break
             if lift_js is None:
                 fail('lift IK')
                 continue
+            if cup.state == 'toppled' and turn is None:
+                # No wrist-only turn: use the lowest reachable lift for the fallback rotation.
+                lift_f_used = lift_f
+                p.lift_pose = g.wrist_pose(g_model, fingertip=lift_f)
+                lift_js = self._ik_ptp(p.lift_pose, p.pregrasp_js, held, check_path=False)
+                if lift_js is None:
+                    fail('lift IK')
+                    continue
+            lift_f = lift_f_used
             p.lift_js = lift_js
-            rot_hold = g.rot
             if cup.state == 'toppled':
-                # First choice: turn a single wrist joint (one joint, the same motion every time).
-                turn = self._plan_wrist_turn(g, lift_js, held)
-                if turn is not None:
+                if turn is not None:   # first choice: turn only the wrist joints
                     p.reorient_js, rot_hold, hang_f = turn
                     p.reorient_pose = g.wrist_pose(g_model, fingertip=hang_f, rot=rot_hold)
                     p.wrist_turn = True
@@ -550,13 +578,18 @@ class StackTask(Node):
         spots = [] if prefer_xy is None else [(float(prefer_xy[0]), float(prefer_xy[1]))]
         spots += [(hang[0] + dx, hang[1] + dy) for dx, dy in
                   [(0, 0), (0, 0.05), (0.05, 0), (-0.05, 0), (0.05, 0.05), (-0.05, 0.05),
-                   (0, 0.10), (0.10, 0), (-0.10, 0), (0, -0.05)]]
+                   (0, 0.10), (0.10, 0), (-0.10, 0), (0, -0.05),
+                   (0.15, 0), (-0.15, 0), (0, 0.15), (0.15, 0.10), (-0.15, 0.10)]]
         for sx, sy in spots:
             x = float(np.clip(sx, x0 + m, x1 - m))
             y = float(np.clip(sy, y0 + m, y1 - m))
             if (np.linalg.norm(np.array([x, y]) - self.stack_xy) < 0.12 + r
                     or self._in_zone((x, y), self.stack_zone, margin=r)):
                 reasons.append('stack')
+                continue
+            if (self.cam_xy is not None
+                    and np.linalg.norm(np.array([x, y]) - self.cam_xy) < self.camera_blind_radius):
+                reasons.append('under the camera')
                 continue
             f_down = gg.place_fingertip(g, rot_hold, [x, y, z_rim])
             pose = g.wrist_pose(self.gripper_model, fingertip=f_down, rot=rot_hold)
@@ -775,6 +808,19 @@ class StackTask(Node):
         t, q = tf.transform.translation, tf.transform.rotation
         rot = R.from_quat([q.x, q.y, q.z, q.w])
         return rot, np.array([t.x, t.y, t.z]) + self.gripper_model.length * rot.apply([0, 0, 1])
+
+    def _camera_xy(self):
+        """Point on the table straight below the camera (at the scan pose), or None."""
+        try:
+            tf = self.tf_buffer.lookup_transform('base_link', 'camera_depth_optical_frame',
+                                                 Time(), timeout=Duration(seconds=1.0))
+        except TransformException as ex:
+            self.get_logger().warn(f'No camera TF ({ex}); not avoiding the camera blind spot')
+            return None
+        xy = np.array([tf.transform.translation.x, tf.transform.translation.y])
+        self.get_logger().info(f'Camera blind spot: within {self.camera_blind_radius:.2f} m of '
+                               f'{np.round(xy, 3)} (no righted cups set down there)')
+        return xy
 
     def _lower_to(self, g, xy, rim_z):
         """Straight down to the planned spot, keeping the gripper's current orientation."""
