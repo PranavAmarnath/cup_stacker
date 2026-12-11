@@ -24,6 +24,7 @@ from geometry_msgs.msg import Pose, PoseStamped
 from moveit_msgs.srv import GetCartesianPath, GetPositionFK, GetPositionIK, GetStateValidity
 from rclpy.action import ActionClient
 from rclpy.callback_groups import ReentrantCallbackGroup
+from scipy.spatial.transform import Rotation, Slerp
 from sensor_msgs.msg import JointState
 from std_srvs.srv import Trigger
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
@@ -305,14 +306,55 @@ class Motion:
 
     def move_linear(self, poses, min_fraction=0.95, avoid_collisions=True, attempts=3) -> bool:
         # The Cartesian path uses randomized IK too: a partial path often completes on retry.
+        start = self.joint_state()
+        traj, frac = None, 0.0
         for i in range(attempts):
             traj, frac = self.cartesian(poses, avoid_collisions=avoid_collisions)
             if traj is not None and frac >= min_fraction:
                 return self.execute(traj)
             self.log.warn(f'Cartesian path only {frac * 100:.0f}% feasible '
                           f'(attempt {i + 1}/{attempts})')
-        self.log.error('Cartesian path failed')
+        why = self.why_line_stops(start, poses[-1], traj, frac) if traj is not None else ''
+        self.log.error('Cartesian path failed' + (f': at {frac * 100:.0f}% {why}' if why else ''))
         return False
+
+    def why_line_stops(self, start: JointState, goal, traj, frac) -> str:
+        """Why a straight line stopped: test the first step past the last reachable point.
+        IK there (without collision checking): none -> out of reach / singular; a big jump ->
+        another arm configuration; else the state's joint-limit, collision or wrist checks."""
+        try:
+            p0 = self.fk(start)
+            if p0 is None:
+                return ''
+            g_pos, g_quat = np.asarray(goal[0], float), np.asarray(goal[1], float)
+            length = float(np.linalg.norm(g_pos - p0[0]))
+            t = min(1.0, frac + (0.005 / length if length > 0.01 else 0.02))
+            pos = p0[0] + t * (g_pos - p0[0])
+            quat = Slerp([0, 1], Rotation.from_quat([p0[1], g_quat]))(t).as_quat()
+            now = dict(zip(start.name, start.position))
+            last = JointState(name=list(traj.joint_names),
+                              position=(list(traj.points[-1].positions) if traj.points
+                                        else [now[n] for n in traj.joint_names]))
+            sol = self.ik(pos, quat, seed=last, avoid_collisions=False)
+            if sol is None:
+                return 'no IK solution for the next step (out of reach or at a singularity)'
+            a, b = dict(zip(last.name, last.position)), dict(zip(sol.name, sol.position))
+            jumps = {n: abs(b[n] - a[n]) for n in ARM if n in a and n in b}
+            j, d = max(jumps.items(), key=lambda kv: kv[1])
+            if d > self.max_joint_jump:
+                return f'the next step needs another arm configuration ({j} jumps {d:.2f} rad)'
+            for n in ARM:
+                lim = JOINT_LIMITS.get(n, 2 * np.pi)
+                if abs(b[n]) > lim - 0.05:
+                    return f'{n} reaches its limit ({b[n]:.2f} rad)'
+            ok, why = self.state_valid([b[n] for n in ARM])
+            if not ok:
+                return f'collision: {why}'
+            if abs(np.sin(b['wrist_2_joint'])) < 0.1:
+                return 'near the wrist singularity (wrist 2 close to 0 or 180 deg)'
+            return 'IK step failed (likely near a singularity, or timed out)'
+        except Exception as e:      # diagnosis must never break the task
+            return '(could not diagnose: ' + repr(e) + ')'
 
 
 class Gripper:
