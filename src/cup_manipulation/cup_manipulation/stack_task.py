@@ -272,6 +272,8 @@ class StackTask(Node):
                 self._update_stack(arr, expect_one_more=just_stacked)
             elif self.track_stack and self.stack_count > 0:
                 self._track_stack(arr, just_placed=just_stacked)
+            elif self.track_stack and self.stack_count == 0:
+                self._find_existing_stack(arr)
             just_stacked = False
             on_table = [c for c in arr.cups if c is not self.stack_id
                         and not self._in_zone(np3(c.footprint_center), self.stack_zone)]
@@ -714,6 +716,30 @@ class StackTask(Node):
         tops = [sm[1] for sm in samples if sm[1] is not None]
         if tops:
             self._update_stack_height(float(np.median(tops)), just_placed)
+
+    def _find_existing_stack(self, arr: CupArray):
+        """Before the robot has placed anything: a stack already standing in the stack strip.
+        Position from perception; cup count from its height relative to the upright cups on
+        the table (all exactly cup_height tall, which cancels the camera's under-reading),
+        rounded up when unsure (one too many only makes the drop start a little higher)."""
+        inside = [c for c in arr.cups if self._in_zone(np3(c.footprint_center), self.stack_zone)]
+        if not inside:
+            return
+        st = max(inside, key=lambda c: c.rim_center.z)
+        others = [c.rim_center.z for c in arr.cups if c.state == Cup.UPRIGHT
+                  and not self._in_zone(np3(c.footprint_center), self.stack_zone)]
+        top = st.rim_center.z
+        if others:          # what a single cup reads as, in this same scan
+            single = float(np.median(others))
+            n = 1 + max(0, int(np.ceil((top - single) / self.pitch - 0.3)))
+            how = f'height vs {len(others)} cup(s) on the table'
+        else:
+            n = max(1, self.stack_count, 1)
+            how = 'no upright cups to compare with, assuming 1'
+        self.stack_xy = np3(st.rim_center)[:2]
+        self.stack_count, self.stack_id = n, st
+        self.get_logger().info(f'Found an existing stack at {np.round(self.stack_xy, 3)} with '
+                               f'{n} cup(s) ({how})')
 
     def _update_stack_height(self, measured_top, just_placed):
         expected = gg.stack_rim_z(self.table_z, self.cup_height, self.stack_count, self.pitch)
