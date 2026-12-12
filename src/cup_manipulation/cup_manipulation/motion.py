@@ -146,7 +146,7 @@ class Motion:
         r.pose_stamped.header.frame_id = BASE
         r.pose_stamped.pose = make_pose(pos, quat)
         r.avoid_collisions = avoid_collisions
-        r.timeout = DurationMsg(sec=0, nanosec=250_000_000)   # fail fast: 0.25 s
+        r.timeout = DurationMsg(sec=1)   # 0.25 s was too short for sideways (toppled) grasp poses
         res = wait_future(self.ik_cli.call_async(req), 5.0)
         if res is None or res.error_code.val != res.error_code.SUCCESS:
             return None
