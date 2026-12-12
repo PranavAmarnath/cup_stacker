@@ -106,6 +106,8 @@ class StackTask(Node):
         # track_stack (with detect_stack false): follow the stack's POSITION in the point cloud
         # each scan (it may be nudged), but keep COUNTING its height (measuring it is unreliable).
         self.track_stack = bool(dp('track_stack', True).value)
+        # Before planning a cup, check once that the gripper can get over the stack.
+        self.check_stack_reach = bool(dp('check_stack_reach', True).value)
         # Stack height: measured and self-calibrated (the camera under-reads rims, so the offset
         # is learned right after each placement, when the count is known for sure).
         self.stack_bias = None          # true top - measured top (m)
@@ -383,6 +385,8 @@ class StackTask(Node):
         self.scene.set_cups(self.table_z, self._scene_cups, self._scene_stack)
         g_model = self.gripper_model
         seed = self.motion.joint_state()
+        if self.check_stack_reach and not self._stack_reachable(seed):
+            return None
 
         cands = gg.grasp_candidates(cup, g_model, self.depth, self.standoff, obstacles,
                                     pinch_inset=self.pinch_inset)
@@ -491,6 +495,11 @@ class StackTask(Node):
         self.get_logger().warn(f'No reachable grasp for {cup.state} cup at '
                                f'{np.round(cup.rim_center, 3)} ({len(cands)} candidates; '
                                f'failed at: {fails})')
+        if fails and max(fails, key=fails.get) == 'stack IK':
+            self.get_logger().warn(
+                f'The stack at {np.round(self.stack_xy, 3)} is out of reach for placing '
+                f'({np.linalg.norm(self.stack_xy):.2f} m from the base). Move it closer to the '
+                'robot (about 0.75 m or less: e.g. x 0.47 with y up to ~0.60).')
         return None
 
     def _plan_wrist_turn(self, g: gg.Grasp, lift_js, held, min_up=0.94):
@@ -541,6 +550,23 @@ class StackTask(Node):
                 return js, rot, pos + L * rot.apply([0.0, 0.0, 1.0])
             self.get_logger().info(f'   wrist-only turn blocked: {why}')
         return None
+
+    def _stack_reachable(self, seed) -> bool:
+        """Quick check, once per cup, that the gripper can get over the stack at carry height
+        (pointing down, any of 4 wrist turns). If not, every grasp would fail at the stack,
+        so say so right away instead of trying them all."""
+        f = np.array([*self.stack_xy, self.table_z + self.carry_height])
+        down = R.from_matrix(np.diag([1.0, -1.0, -1.0]))
+        for yaw in (0.0, np.pi / 2, -np.pi / 2, np.pi):
+            rot = R.from_euler('z', yaw) * down
+            pos = gg.wrist_position(f, rot, self.gripper_model.length)
+            if self.motion.ik(pos, rot.as_quat(), seed=seed) is not None:
+                return True
+        self.get_logger().error(
+            f'The stack at {np.round(self.stack_xy, 3)} is out of reach '
+            f'({np.linalg.norm(self.stack_xy):.2f} m from the base). Move it closer to the robot '
+            '(about 0.75 m or less, e.g. x 0.47 with y up to ~0.60).')
+        return False
 
     def _ik_ptp(self, pose, seed, attached=(), tries=8, check_path=True):
         """IK for a pose that is reached by a PTP (joint-space) move from `seed`. Keep only a
