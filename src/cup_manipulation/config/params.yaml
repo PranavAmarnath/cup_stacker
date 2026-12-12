@@ -32,9 +32,9 @@
     # Stack strip: whatever is seen here is the stack; slide it along y freely (the arm reaches
     # it up to about y 0.65 at x 0.47; farther, placements are refused, not attempted).
     stack_zone_x_min: 0.40
-    stack_zone_x_max: 0.58
-    stack_zone_y_min: 0.42
-    stack_zone_y_max: 0.72
+    stack_zone_x_max: 0.62        # to the edge of the camera view
+    stack_zone_y_min: 0.37        # the whole visible y range (cups stay at x <= 0.34)
+    stack_zone_y_max: 0.93
     stack_x: 0.47                 # where the first cup is set down (34 cm left of the gripper at the
                                   # scan pose). ~0.48 is the reach limit at y 0.66.
     stack_y: 0.55
