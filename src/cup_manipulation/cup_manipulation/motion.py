@@ -228,7 +228,7 @@ class Motion:
                     continue
                 alt = q1.copy()
                 alt[i] += -2 * np.pi if alt[i] > q0[i] else 2 * np.pi
-                if abs(alt[i]) > JOINT_LIMITS.get(n, 2 * np.pi) - 0.5:   # keep off the limit
+                if abs(alt[i]) > JOINT_LIMITS.get(n, 2 * np.pi) - LIMIT_MARGIN.get(n, 0.5):
                     continue
                 ok2, _, _, _ = self.ptp_clear(start, target, goal_q=alt)
                 if ok2:
@@ -415,6 +415,10 @@ class Gripper:
 
 # ur_description joint limits (UR7e): +/-2pi except the elbow, which is limited to +/-pi.
 JOINT_LIMITS = {'elbow_joint': np.pi}
+# How far inside its limit a joint is kept. Not the base: it has its own window (base_window)
+# around the scan pose, and on the real arm the scan pose reads 4.71 rad, so stack-side cups
+# need the base up to ~5.9 rad, within 0.5 rad of +2pi.
+LIMIT_MARGIN = {'shoulder_pan_joint': 0.0}
 
 
 def nearest_equivalent(sol: JointState, seed: JointState, margin: float = 0.5) -> JointState:
@@ -428,7 +432,8 @@ def nearest_equivalent(sol: JointState, seed: JointState, margin: float = 0.5) -
         if n in ref:
             lim = JOINT_LIMITS.get(n, 2 * np.pi)
             opts = [q + 2 * np.pi * k for k in (-1, 0, 1) if abs(q + 2 * np.pi * k) <= lim]
-            roomy = [o for o in opts if abs(o) <= lim - margin] or opts
+            mg = LIMIT_MARGIN.get(n, margin)
+            roomy = [o for o in opts if abs(o) <= lim - mg] or opts
             q = min(roomy, key=lambda o: abs(o - ref[n]))
         out.append(float(q))
     sol.position = out
@@ -449,7 +454,8 @@ def shortest_goal(q0, q1, margin=0.5):
     for i, n in enumerate(ARM):
         lim = JOINT_LIMITS.get(n, 2 * np.pi)
         opts = [q1[i] + 2 * np.pi * k for k in (-1, 0, 1) if abs(q1[i] + 2 * np.pi * k) <= lim]
-        roomy = [o for o in opts if abs(o) <= lim - margin] or opts
+        mg = LIMIT_MARGIN.get(n, margin)
+        roomy = [o for o in opts if abs(o) <= lim - mg] or opts
         out[i] = min(roomy, key=lambda o: abs(o - q0[i]))
     return out
 

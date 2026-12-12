@@ -106,6 +106,10 @@ class StackTask(Node):
         # track_stack (with detect_stack false): follow the stack's POSITION in the point cloud
         # each scan (it may be nudged), but keep COUNTING its height (measuring it is unreliable).
         self.track_stack = bool(dp('track_stack', True).value)
+        # Stack height: measured and self-calibrated (the camera under-reads rims, so the offset
+        # is learned right after each placement, when the count is known for sure).
+        self.stack_bias = None          # true top - measured top (m)
+        self._count_votes = []          # measured counts that disagreed, last scans
         self.stack_zone = (float(dp('stack_zone_x_min', 0.40).value),
                            float(dp('stack_zone_x_max', 0.56).value),
                            float(dp('stack_zone_y_min', 0.45).value),
@@ -265,7 +269,7 @@ class StackTask(Node):
             if self.detect_stack:
                 self._update_stack(arr, expect_one_more=just_stacked)
             elif self.track_stack and self.stack_count > 0:
-                self._track_stack(arr)
+                self._track_stack(arr, just_placed=just_stacked)
             just_stacked = False
             on_table = [c for c in arr.cups if c is not self.stack_id
                         and not self._in_zone(np3(c.footprint_center), self.stack_zone)]
@@ -654,10 +658,12 @@ class StackTask(Node):
         self.stack_xy = np3(st.rim_center)[:2]
         self.stack_count, self.stack_top = n, top
 
-    def _track_stack(self, arr: CupArray):
-        """Follow the stack's position: whatever perception sees inside the stack zone (the
-        strip where only the stack goes), nearest the last known spot, as the median over
-        three camera frames so one bad frame can't move it. The height stays counted."""
+    def _track_stack(self, arr: CupArray, just_placed=False):
+        """Follow the stack: whatever perception sees inside the stack zone (the strip where
+        only the stack goes), nearest the last known spot. Position and top height are the
+        median over three camera frames. The height is self-calibrated: right after a
+        placement the count is known, which fixes the camera's offset; on later scans the
+        measured count replaces the counted one if two scans in a row agree on it."""
         def find(a):
             inside = [c for c in a.cups if self._in_zone(np3(c.footprint_center), self.stack_zone)]
             if not inside:
@@ -665,19 +671,47 @@ class StackTask(Node):
             c = min(inside, key=lambda c: np.linalg.norm(np3(c.footprint_center)[:2]
                                                          - self.stack_xy))
             xy = np3(c.rim_center)[:2] if c.state == Cup.UPRIGHT else np3(c.footprint_center)[:2]
-            return c, xy
-        st, xy = find(arr)
+            top = c.rim_center.z + self.z_offset if c.state == Cup.UPRIGHT else None
+            return c, (xy, top)
+        st, first = find(arr)
         if st is None:
             self.stack_id = None
             self.get_logger().warn(f'Stack not seen in the stack zone; keeping its last position '
                                    f'{np.round(self.stack_xy, 3)}.')
             return
-        samples = [xy] + [x for x in (find(a)[1] for a in self._more_cups(2)) if x is not None]
-        xy = np.median(np.array(samples), axis=0)
+        samples = [first] + [x for x in (find(a)[1] for a in self._more_cups(2)) if x is not None]
+        xy = np.median(np.array([sm[0] for sm in samples]), axis=0)
         if np.linalg.norm(xy - self.stack_xy) > 0.01:
             self.get_logger().info(f'Stack moved: now at {np.round(xy, 3)} (was '
                                    f'{np.round(self.stack_xy, 3)}; {len(samples)} frames)')
         self.stack_xy, self.stack_id = xy, st
+        tops = [sm[1] for sm in samples if sm[1] is not None]
+        if tops:
+            self._update_stack_height(float(np.median(tops)), just_placed)
+
+    def _update_stack_height(self, measured_top, just_placed):
+        expected = gg.stack_rim_z(self.table_z, self.cup_height, self.stack_count, self.pitch)
+        if just_placed or self.stack_bias is None:
+            # The count is right (just placed one, or nothing has disturbed it yet): learn the
+            # camera's offset, averaged with what was learned before.
+            b = expected - measured_top
+            self.stack_bias = b if self.stack_bias is None else 0.5 * (self.stack_bias + b)
+            self._count_votes = []
+            return
+        n = gg.stack_count_from_rim(measured_top + self.stack_bias, self.table_z,
+                                    self.cup_height, self.pitch)
+        if n == self.stack_count:
+            self._count_votes = []
+            return
+        self._count_votes = (self._count_votes + [n])[-2:]
+        self.get_logger().info(f'Stack height says {n} cup(s), counted {self.stack_count}'
+                               + (' (waiting for a second scan to agree)'
+                                  if len(self._count_votes) < 2 else ''))
+        if len(self._count_votes) == 2 and self._count_votes[0] == self._count_votes[1]:
+            self.get_logger().warn(f'Stack changed: now {n} cup(s) (measured twice), was '
+                                   f'{self.stack_count}')
+            self.stack_count = n
+            self._count_votes = []
 
     def _more_cups(self, n, timeout=2.0):
         """The next n /cups messages (newer than the current one), for averaging."""

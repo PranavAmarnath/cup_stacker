@@ -61,3 +61,11 @@ def test_shortest_goal_stays_off_the_limit():
     q1 = np.array([4.88, -2.0, -1.8, -1.9, 1.57, 0.02])       # wrist 3 half a turn away
     g = shortest_goal(q0, q1)
     assert abs(g[5] - 0.02) < 1e-9          # not -6.26, which is at the -2pi limit
+
+
+def test_base_may_go_near_its_limit():
+    # Real arm: scan pose base reads 4.71; a stack-side target needs 5.9 (= -0.38 + 2pi).
+    from cup_manipulation.motion import shortest_goal
+    q0 = np.array([4.71, -1.79, -1.0, -1.93, 1.57, -3.14])
+    q1 = np.array([5.9 - 2 * np.pi, -1.79, -1.0, -1.93, 1.57, -3.14])
+    assert abs(shortest_goal(q0, q1)[0] - 5.9) < 1e-9
