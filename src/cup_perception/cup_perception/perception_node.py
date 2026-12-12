@@ -91,6 +91,9 @@ class CupPerception(Node):
 
         # Look at the cup workspace and the stack zone (the box around both).
         xr, yr = view_box(self)
+        # The stack strip: anything seen there is the stack, which is always upright.
+        self.stack_zone = tuple(float(self.get_parameter(k).value) for k in (
+            'stack_zone_x_min', 'stack_zone_x_max', 'stack_zone_y_min', 'stack_zone_y_max'))
         self.params = DetectorParams(
             table_z_prior=float(dp('table_z', -0.16).value),
             x_range=xr,
@@ -158,6 +161,7 @@ class CupPerception(Node):
             red = ((h <= 10) | (h >= 170)) & (s >= 100) & (v >= 50)   # red wraps around hue 0
             white = (s <= 40) & (v >= 170)                               # inside and rolled lip
             cups = [self.check_color(c, pts, red, white, hm, table_z) for c in cups]
+        cups = [self.stack_is_upright(c, hm, table_z) for c in cups]
         if abs(table_z - self.params.table_z_prior) > 0.015:
             self.get_logger().warn(
                 f'Measured table z {table_z:.3f} differs from table_z param '
@@ -223,6 +227,16 @@ class CupPerception(Node):
         packed = np.ascontiguousarray(pts['rgb'][valid], dtype=np.float32).view(np.uint32)
         rgb = np.stack([(packed >> 16) & 255, (packed >> 8) & 255, packed & 255], axis=1).astype(np.uint8)
         return cv2.cvtColor(rgb.reshape(-1, 1, 3), cv2.COLOR_RGB2HSV).reshape(-1, 3)
+
+    def stack_is_upright(self, c, hm, table_z):
+        """In the stack strip, a blob is the stack, and a stack is always upright: seen at an
+        angle its blob can look like a lying cup, so fit it as upright (rim circle)."""
+        x0, x1, y0, y1 = self.stack_zone
+        fx, fy = c.footprint_xy
+        if c.state == UPRIGHT or not (x0 <= fx <= x1 and y0 <= fy <= y1):
+            return c
+        u = refit_upright(c, hm, table_z, self.params)
+        return u if u is not None else c
 
     def check_color(self, c, pts, red, white, hm, table_z, red_min=0.5, white_min=0.5):
         """Solo cups are red outside, white inside and on the rolled lip. Seen from above:
