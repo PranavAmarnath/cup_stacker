@@ -387,7 +387,7 @@ class StackTask(Node):
         self.scene.set_cups(self.table_z, self._scene_cups, self._scene_stack)
         g_model = self.gripper_model
         seed = self.motion.joint_state()
-        if self.check_stack_reach and not self._stack_reachable(seed):
+        if self.check_stack_reach and not self._stack_reachable(seed, stack_top):
             return None
 
         cands = gg.grasp_candidates(cup, g_model, self.depth, self.standoff, obstacles,
@@ -553,21 +553,30 @@ class StackTask(Node):
             self.get_logger().info(f'   wrist-only turn blocked: {why}')
         return None
 
-    def _stack_reachable(self, seed) -> bool:
-        """Quick check, once per cup, that the gripper can get over the stack at carry height
-        (pointing down, any of 4 wrist turns). If not, every grasp would fail at the stack,
-        so say so right away instead of trying them all."""
-        f = np.array([*self.stack_xy, self.table_z + self.carry_height])
-        down = R.from_matrix(np.diag([1.0, -1.0, -1.0]))
-        for yaw in (0.0, np.pi / 2, -np.pi / 2, np.pi):
-            rot = R.from_euler('z', yaw) * down
+    def _stack_reachable(self, seed, stack_top) -> bool:
+        """Quick check, once per cup, that a cup can actually be released on the stack: the
+        gripper pointing down with its fingertips at the wall radius (as when holding an
+        upright cup), at the release height for the stack's current size, from any of 8 sides.
+        If no side works, every grasp would fail at the stack: say so right away."""
+        if stack_top is None:                       # first cup: set down on the table
+            rel_z = self.table_z + self.cup_height + self.release_clearance
+        else:
+            rel_z = gg.release_rim_z(stack_top, self.pitch, self.depth, 0.02)
+        f_z = rel_z - self.depth                    # fingertip height at release
+        r = self.cup_rim_r - self.pinch_inset
+        for k in range(8):
+            phi = k * np.pi / 4
+            n = np.array([np.cos(phi), np.sin(phi), 0.0])
+            f = np.array([self.stack_xy[0], self.stack_xy[1], f_z]) + r * n
+            rot = gg.tool_rotation(np.array([0.0, 0.0, -1.0]), n,
+                                   self.gripper_model.jaw_axis_angle_deg)
             pos = gg.wrist_position(f, rot, self.gripper_model.length)
             if self.motion.ik(pos, rot.as_quat(), seed=seed) is not None:
                 return True
         self.get_logger().error(
-            f'The stack at {np.round(self.stack_xy, 3)} is out of reach '
-            f'({np.linalg.norm(self.stack_xy):.2f} m from the base). Move it closer to the robot '
-            '(about 0.75 m or less, e.g. x 0.47 with y up to ~0.60).')
+            f'The stack at {np.round(self.stack_xy, 3)} ({self.stack_count} cup(s)) is out of '
+            f'reach for releasing a cup ({np.linalg.norm(self.stack_xy):.2f} m from the base). '
+            'Slide it toward the robot (about 0.74 m or less, e.g. x 0.46 with y up to ~0.58).')
         return False
 
     def _ik_ptp(self, pose, seed, attached=(), tries=8, check_path=True):
