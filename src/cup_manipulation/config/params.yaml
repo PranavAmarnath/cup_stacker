@@ -28,6 +28,7 @@
     # detect_stack: true finds it in the point cloud instead (position, height, cup count each
     # scan; any starter cups anywhere in the zone). Off for now to keep things simple.
     detect_stack: false
+    track_stack: true             # follow the stack's position each scan (height stays counted)
     stack_zone_x_min: 0.36
     stack_zone_x_max: 0.56
     stack_zone_y_min: 0.49        # stack_y +/- 6 cm

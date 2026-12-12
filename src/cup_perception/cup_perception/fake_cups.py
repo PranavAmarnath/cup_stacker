@@ -14,6 +14,7 @@ from dataclasses import replace
 
 import numpy as np
 import rclpy
+from rcl_interfaces.msg import SetParametersResult
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.time import Time
@@ -93,6 +94,25 @@ class FakeCups(Node):
         self.tf_listener = TransformListener(self.tf_buffer, self)
         if bool(dp('fake_gripper', True).value):
             self.create_service(Trigger, '/toggle_gripper', self.toggle)
+        # Test disturbances: `ros2 param set /fake_cups stack_shift "[dx, dy]"` nudges the stack.
+        dp('stack_shift', [0.0, 0.0])
+        self.add_on_set_parameters_callback(self._on_params)
+
+    def _on_params(self, params):
+        for prm in params:
+            if prm.name == 'stack_shift':
+                d = np.array([float(v) for v in prm.value][:2])
+                st = [i for i, c in enumerate(self.cups)
+                      if np.linalg.norm(c.footprint_xy - self.stack_xy) < 0.03]
+                if st:
+                    c = self.cups[st[0]]
+                    self.cups[st[0]] = replace(
+                        c, rim_center=c.rim_center + [d[0], d[1], 0.0],
+                        footprint_xy=c.footprint_xy + d)
+                self.stack_xy = self.stack_xy + d
+                self.get_logger().info(f'Stack shifted by {np.round(d, 3)} to '
+                                       f'{np.round(self.stack_xy, 3)}')
+        return SetParametersResult(successful=True)
 
     def publish(self):
         header = Header(frame_id='base_link', stamp=self.get_clock().now().to_msg())

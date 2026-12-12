@@ -103,6 +103,9 @@ class StackTask(Node):
         # and its height is counted. true: it is found in the point cloud inside the stack zone
         # every scan (position, height, cup count); stack_x/stack_y are then only the fallback.
         self.detect_stack = bool(dp('detect_stack', False).value)
+        # track_stack (with detect_stack false): follow the stack's POSITION in the point cloud
+        # each scan (it may be nudged), but keep COUNTING its height (measuring it is unreliable).
+        self.track_stack = bool(dp('track_stack', True).value)
         self.stack_zone = (float(dp('stack_zone_x_min', 0.40).value),
                            float(dp('stack_zone_x_max', 0.56).value),
                            float(dp('stack_zone_y_min', 0.45).value),
@@ -261,6 +264,8 @@ class StackTask(Node):
 
             if self.detect_stack:
                 self._update_stack(arr, expect_one_more=just_stacked)
+            elif self.track_stack and self.stack_count > 0:
+                self._track_stack(arr)
             just_stacked = False
             on_table = [c for c in arr.cups if c is not self.stack_id
                         and not self._in_zone(np3(c.footprint_center), self.stack_zone)]
@@ -647,6 +652,23 @@ class StackTask(Node):
                                    f'{n} cup(s) (top rim z {top:.3f}).')
         self.stack_xy = np3(st.rim_center)[:2]
         self.stack_count, self.stack_top = n, top
+
+    def _track_stack(self, arr: CupArray, reach=0.15):
+        """Follow the stack's position: the upright blob nearest the last known stack spot,
+        within `reach`. The height stays counted."""
+        near = [c for c in arr.cups if c.state == Cup.UPRIGHT
+                and np.linalg.norm(np3(c.footprint_center)[:2] - self.stack_xy) < reach]
+        if not near:
+            self.stack_id = None
+            self.get_logger().warn(f'Stack not seen near {np.round(self.stack_xy, 3)}; keeping '
+                                   'its last position.')
+            return
+        st = min(near, key=lambda c: np.linalg.norm(np3(c.footprint_center)[:2] - self.stack_xy))
+        xy = np3(st.rim_center)[:2]
+        if np.linalg.norm(xy - self.stack_xy) > 0.01:
+            self.get_logger().info(f'Stack moved: now at {np.round(xy, 3)} (was '
+                                   f'{np.round(self.stack_xy, 3)})')
+        self.stack_xy, self.stack_id = xy, st
 
     def _was_righted(self, c: Cup) -> bool:
         xy = np3(c.footprint_center)[:2]

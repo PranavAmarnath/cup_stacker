@@ -3,6 +3,11 @@
 
     python3 speedup_demos.py "/path/to/Demos - 1x Speed"            # 4x (default)
     python3 speedup_demos.py "/path/to/Demos - 1x Speed" --speed 5
+    python3 speedup_demos.py "/path/to/Robustness" --captions captions.csv
+
+Captions (optional): a CSV with lines   video_name,start_s,end_s,text   where the times are in the
+ORIGINAL (1x) video, e.g.   IMG_7500.MOV,42,52,Human: moves the stack
+Each caption shows as a pill at the top left while that part plays (like Pi's "Human: ..." labels).
 
 Writes to a sibling folder "Demos - 4x Speed" (MP4, H.264, no audio). iPhone HDR clips are
 tone-mapped to normal (SDR) color so they don't look washed out in Slides/PowerPoint.
@@ -40,6 +45,19 @@ def font(size):
     return ImageFont.load_default(size)
 
 
+def load_captions(path):
+    """{video file name: [(start_s, end_s, text), ...]} from a CSV (times in the 1x video)."""
+    import csv
+    caps = {}
+    with open(path, newline='') as f:
+        for row in csv.reader(f):
+            if len(row) < 4 or row[0].strip().startswith('#'):
+                continue
+            name, a, b, text = row[0].strip(), float(row[1]), float(row[2]), ','.join(row[3:]).strip()
+            caps.setdefault(name, []).append((a, b, text))
+    return caps
+
+
 def badge(text, short_side, path):
     """Rounded, semi-transparent dark bubble with white text, sized to the video."""
     fs = max(14, round(short_side * 0.032))
@@ -55,16 +73,26 @@ def badge(text, short_side, path):
     return round(short_side * 0.035)          # margin from the frame edge
 
 
-def process(src, dst, speed, text, tmp):
+def process(src, dst, speed, text, tmp, captions=()):
     w, h, transfer = probe(src)
     png = os.path.join(tmp, 'badge.png')
     m = badge(text, min(w, h), png)
+    inputs = ['-i', src, '-i', png]
     hdr = transfer in ('arib-std-b67', 'smpte2084')
     tone = ('zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,'
             'zscale=t=bt709:m=bt709:r=tv,') if hdr else ''
-    vf = (f'[0:v]{tone}setpts=PTS/{speed},fps=30,format=yuv420p[v];'
-          f'[v][1:v]overlay={m}:H-h-{m}:format=auto,format=yuv420p')
-    subprocess.run(['ffmpeg', '-v', 'error', '-stats', '-y', '-i', src, '-i', png,
+    vf = (f'[0:v]{tone}setpts=PTS/{speed},fps=30,format=yuv420p[v0];'
+          f'[v0][1:v]overlay={m}:H-h-{m}:format=auto[v1]')
+    last = 'v1'
+    for i, (a, b, ctext) in enumerate(captions):      # top-left pills, timed (output time)
+        cpng = os.path.join(tmp, f'cap{i}.png')
+        badge(ctext, min(w, h), cpng)
+        inputs += ['-i', cpng]
+        vf += (f';[{last}][{i + 2}:v]overlay={m}:{m}:format=auto:'
+               f"enable='between(t,{a / speed:.3f},{b / speed:.3f})'[c{i}]")
+        last = f'c{i}'
+    vf += f';[{last}]format=yuv420p'
+    subprocess.run(['ffmpeg', '-v', 'error', '-stats', '-y', *inputs,
                     '-filter_complex', vf, '-an', '-c:v', 'libx264', '-preset', 'medium',
                     '-crf', '20', '-movflags', '+faststart', dst], check=True)
 
@@ -74,11 +102,13 @@ def main():
     ap.add_argument('folder', help='folder with the 1x videos')
     ap.add_argument('--speed', type=int, default=4)
     ap.add_argument('--text', default='autonomous, {s}x speed')
+    ap.add_argument('--captions', help='CSV: video_name,start_s,end_s,text (1x times)')
     a = ap.parse_args()
     src_dir = os.path.abspath(a.folder)
     out_dir = os.path.join(os.path.dirname(src_dir), f'Demos - {a.speed}x Speed')
     os.makedirs(out_dir, exist_ok=True)
     text = a.text.format(s=a.speed)
+    caps = load_captions(a.captions) if a.captions else {}
     vids = sorted(f for f in os.listdir(src_dir) if f.lower().endswith(VIDEO_EXT))
     if not vids:
         sys.exit(f'No videos in {src_dir}')
@@ -86,7 +116,7 @@ def main():
         for f in vids:
             dst = os.path.join(out_dir, os.path.splitext(f)[0] + f'_{a.speed}x.mp4')
             print(f'{f} -> {dst}')
-            process(os.path.join(src_dir, f), dst, a.speed, text, tmp)
+            process(os.path.join(src_dir, f), dst, a.speed, text, tmp, caps.get(f, []))
     print(f'Done: {out_dir}')
 
 
