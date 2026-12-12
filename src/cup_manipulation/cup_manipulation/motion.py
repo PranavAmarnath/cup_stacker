@@ -228,7 +228,7 @@ class Motion:
                     continue
                 alt = q1.copy()
                 alt[i] += -2 * np.pi if alt[i] > q0[i] else 2 * np.pi
-                if abs(alt[i]) > JOINT_LIMITS.get(n, 2 * np.pi):
+                if abs(alt[i]) > JOINT_LIMITS.get(n, 2 * np.pi) - 0.5:   # keep off the limit
                     continue
                 ok2, _, _, _ = self.ptp_clear(start, target, goal_q=alt)
                 if ok2:
@@ -440,14 +440,17 @@ def wrap(a):
     return (a + np.pi) % (2 * np.pi) - np.pi
 
 
-def shortest_goal(q0, q1):
-    """Per joint, the goal angle q1 or q1 +/- 2pi nearest the start q0, within the joint limits:
-    the same pose, reached without turning a joint a full circle."""
+def shortest_goal(q0, q1, margin=0.5):
+    """Per joint, the goal angle q1 or q1 +/- 2pi nearest the start q0: the same pose, reached
+    without turning a joint a full circle. Angles at least `margin` inside the joint limit are
+    preferred (a joint parked at its limit can't turn further, and the next straight-line move
+    then needs another arm configuration)."""
     out = np.array(q1, float)
     for i, n in enumerate(ARM):
         lim = JOINT_LIMITS.get(n, 2 * np.pi)
         opts = [q1[i] + 2 * np.pi * k for k in (-1, 0, 1) if abs(q1[i] + 2 * np.pi * k) <= lim]
-        out[i] = min(opts, key=lambda o: abs(o - q0[i]))
+        roomy = [o for o in opts if abs(o) <= lim - margin] or opts
+        out[i] = min(roomy, key=lambda o: abs(o - q0[i]))
     return out
 
 

@@ -53,3 +53,11 @@ def test_speed_cap():
     q1 = np.array([0.5, -1.0, 1.2, 2.0, -2.5, 3.0])
     _, _, v, a = _arrays(ptp_trajectory(q0, q1, 1.0))
     assert np.max(np.abs(v)) <= VEL_CAP * 1.001 and np.max(np.abs(a)) <= ACC_CAP * 1.001
+
+
+def test_shortest_goal_stays_off_the_limit():
+    from cup_manipulation.motion import shortest_goal
+    q0 = np.array([4.88, -2.0, -1.8, -1.9, 1.57, -3.14])
+    q1 = np.array([4.88, -2.0, -1.8, -1.9, 1.57, 0.02])       # wrist 3 half a turn away
+    g = shortest_goal(q0, q1)
+    assert abs(g[5] - 0.02) < 1e-9          # not -6.26, which is at the -2pi limit
