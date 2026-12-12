@@ -654,22 +654,45 @@ class StackTask(Node):
         self.stack_xy = np3(st.rim_center)[:2]
         self.stack_count, self.stack_top = n, top
 
-    def _track_stack(self, arr: CupArray, reach=0.15):
-        """Follow the stack's position: the upright blob nearest the last known stack spot,
-        within `reach`. The height stays counted."""
-        near = [c for c in arr.cups if c.state == Cup.UPRIGHT
-                and np.linalg.norm(np3(c.footprint_center)[:2] - self.stack_xy) < reach]
-        if not near:
+    def _track_stack(self, arr: CupArray):
+        """Follow the stack's position: whatever perception sees inside the stack zone (the
+        strip where only the stack goes), nearest the last known spot, as the median over
+        three camera frames so one bad frame can't move it. The height stays counted."""
+        def find(a):
+            inside = [c for c in a.cups if self._in_zone(np3(c.footprint_center), self.stack_zone)]
+            if not inside:
+                return None, None
+            c = min(inside, key=lambda c: np.linalg.norm(np3(c.footprint_center)[:2]
+                                                         - self.stack_xy))
+            xy = np3(c.rim_center)[:2] if c.state == Cup.UPRIGHT else np3(c.footprint_center)[:2]
+            return c, xy
+        st, xy = find(arr)
+        if st is None:
             self.stack_id = None
-            self.get_logger().warn(f'Stack not seen near {np.round(self.stack_xy, 3)}; keeping '
-                                   'its last position.')
+            self.get_logger().warn(f'Stack not seen in the stack zone; keeping its last position '
+                                   f'{np.round(self.stack_xy, 3)}.')
             return
-        st = min(near, key=lambda c: np.linalg.norm(np3(c.footprint_center)[:2] - self.stack_xy))
-        xy = np3(st.rim_center)[:2]
+        samples = [xy] + [x for x in (find(a)[1] for a in self._more_cups(2)) if x is not None]
+        xy = np.median(np.array(samples), axis=0)
         if np.linalg.norm(xy - self.stack_xy) > 0.01:
             self.get_logger().info(f'Stack moved: now at {np.round(xy, 3)} (was '
-                                   f'{np.round(self.stack_xy, 3)})')
+                                   f'{np.round(self.stack_xy, 3)}; {len(samples)} frames)')
         self.stack_xy, self.stack_id = xy, st
+
+    def _more_cups(self, n, timeout=2.0):
+        """The next n /cups messages (newer than the current one), for averaging."""
+        out = []
+        with self._cups_lock:
+            last = self._cups
+        end = time.monotonic() + timeout
+        while len(out) < n and time.monotonic() < end:
+            with self._cups_lock:
+                msg = self._cups
+            if msg is not None and msg is not last:
+                out.append(msg)
+                last = msg
+            time.sleep(0.05)
+        return out
 
     def _was_righted(self, c: Cup) -> bool:
         xy = np3(c.footprint_center)[:2]

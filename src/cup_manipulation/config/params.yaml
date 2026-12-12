@@ -20,7 +20,7 @@
     # y 0.39..0.98; cup tops (12 cm): x -0.28..0.60, y 0.44..0.93. Boxes stay ~5 cm inside.
     # Cups are scattered inside the workspace; the stack goes in the stack zone (keep them apart).
     workspace_x_min: -0.33
-    workspace_x_max: 0.45
+    workspace_x_max: 0.34         # cups stay out of the stack strip (x >= 0.40)
     workspace_y_min: 0.37
     workspace_y_max: 0.87         # far edge (toward you); camera sees cup tops to ~0.93
     # Stack: by default the robot starts it on the empty table at stack_x/stack_y (tape a mark
@@ -29,10 +29,12 @@
     # scan; any starter cups anywhere in the zone). Off for now to keep things simple.
     detect_stack: false
     track_stack: true             # follow the stack's position each scan (height stays counted)
-    stack_zone_x_min: 0.36
-    stack_zone_x_max: 0.56
-    stack_zone_y_min: 0.49        # stack_y +/- 6 cm
-    stack_zone_y_max: 0.61
+    # Stack strip: whatever is seen here is the stack; slide it along y freely (the arm reaches
+    # it up to about y 0.65 at x 0.47; farther, placements are refused, not attempted).
+    stack_zone_x_min: 0.40
+    stack_zone_x_max: 0.58
+    stack_zone_y_min: 0.42
+    stack_zone_y_max: 0.72
     stack_x: 0.47                 # where the first cup is set down (34 cm left of the gripper at the
                                   # scan pose). ~0.48 is the reach limit at y 0.66.
     stack_y: 0.55
