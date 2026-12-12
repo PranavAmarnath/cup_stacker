@@ -42,7 +42,7 @@ ACC_CAP = np.radians(120.0)     # rad/s^2 per joint
 # Largest turn of each joint allowed in one joint (PTP) move. Bigger turns are big sweeping
 # motions (the base is limited separately, around the scan pose).
 MAX_TURN = {'shoulder_lift_joint': np.radians(120), 'elbow_joint': np.radians(120),
-            'wrist_1_joint': np.radians(160), 'wrist_2_joint': np.radians(160),
+            'wrist_1_joint': np.radians(200), 'wrist_2_joint': np.radians(200),
             'wrist_3_joint': np.radians(200)}
 
 
@@ -219,6 +219,23 @@ class Motion:
         ok, why, q0, q1 = self.ptp_clear(start, target)
         if float(np.max(np.abs(q1 - q0))) < 1e-3:
             return True
+        if not ok:
+            # A joint about half a turn off is the same distance either way round; if the
+            # slightly shorter way is blocked, the other way is checked the same way (it must
+            # also respect MAX_TURN, so it can never be a long sweep).
+            for i, n in enumerate(ARM):
+                if not 2.5 <= abs(q1[i] - q0[i]) <= np.pi:
+                    continue
+                alt = q1.copy()
+                alt[i] += -2 * np.pi if alt[i] > q0[i] else 2 * np.pi
+                if abs(alt[i]) > JOINT_LIMITS.get(n, 2 * np.pi):
+                    continue
+                ok2, _, _, _ = self.ptp_clear(start, target, goal_q=alt)
+                if ok2:
+                    self.log.info(f'PTP: {n} is half a turn off; turning it the other way '
+                                  f'({np.degrees(abs(alt[i] - q0[i])):.0f} deg)')
+                    ok, q1 = True, alt
+                    break
         if not ok:
             self.log.error(f'PTP move {why}; not moving. From {np.round(q0, 2).tolist()} '
                            f'to {np.round(q1, 2).tolist()}')
