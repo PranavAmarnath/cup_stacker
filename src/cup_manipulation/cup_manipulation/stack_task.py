@@ -294,8 +294,19 @@ class StackTask(Node):
                 self._dry_run(targets, cups)
                 return
 
-            # Upright cups first (clears obstacles around the toppled ones), then the one
-            # closest to the stack, so later cups are carried over table that's already clear.
+            # Upright cups always first (clears obstacles around the toppled ones): no toppled
+            # cup while any upright one is on the table, even one that failed planning.
+            uprights_left = [c for c in on_table if c.state == Cup.UPRIGHT
+                             and STATE_NAMES[c.state] in self.allowed
+                             and np.linalg.norm(np3(c.footprint_center)[:2] - self.stack_xy) > 0.12]
+            if uprights_left and not any(c.state == Cup.UPRIGHT for c in targets):
+                c0 = uprights_left[0]
+                self.get_logger().error(
+                    f'Upright cup at {np.round(np3(c0.footprint_center)[:2], 3)} could not be '
+                    'planned (see the messages above). Stopping before any toppled cup, as '
+                    'uprights go first. Move that cup, then restart.')
+                break
+            # Then the one closest to the stack, so later cups are carried over clear table.
             target = min(targets, key=lambda c: (c.state != Cup.UPRIGHT,
                                                  np.linalg.norm(np3(c.footprint_center)[:2]
                                                                 - self.stack_xy)))
@@ -428,51 +439,39 @@ class StackTask(Node):
             held = [self._held_cup(g, target)]   # check every carrying pose with the cup on
             lift_f = g.fingertip.copy()
             lift_f[2] = max(lift_f[2] + 0.05, self.table_z + self.carry_height)
-            rot_hold, turn = g.rot, None
-            # Toppled: lift only as high as the wrist-only mouth-up turn needs (0, half or all of
-            # toppled_extra_lift), so cups close to the robot don't get lifted out of reach.
-            extras = ([0.0, self.toppled_extra_lift / 2, self.toppled_extra_lift]
-                      if cup.state == 'toppled' else [0.0])
-            lift_js = None
-            for extra in extras:
-                f = lift_f.copy()
-                f[2] += extra
-                js = self._ik_ptp(g.wrist_pose(g_model, fingertip=f), p.pregrasp_js, held,
-                                  check_path=False)
-                if js is None:
-                    break                          # higher won't be reachable either
-                if lift_js is None or cup.state == 'toppled':
-                    lift_js, p.lift_pose, lift_f_used = js, g.wrist_pose(g_model, fingertip=f), f
-                if cup.state != 'toppled':
-                    break
-                turn = self._plan_wrist_turn(g, js, held)
-                if turn is not None:
-                    break
+            p.lift_pose = g.wrist_pose(g_model, fingertip=lift_f)
+            lift_js = self._ik_ptp(p.lift_pose, p.pregrasp_js, held, check_path=False)
             if lift_js is None:
                 fail('lift IK')
                 continue
-            if cup.state == 'toppled' and turn is None:
-                # No wrist-only turn: use the lowest reachable lift for the fallback rotation.
-                lift_f_used = lift_f
-                p.lift_pose = g.wrist_pose(g_model, fingertip=lift_f)
-                lift_js = self._ik_ptp(p.lift_pose, p.pregrasp_js, held, check_path=False)
-                if lift_js is None:
-                    fail('lift IK')
-                    continue
-            lift_f = lift_f_used
             p.lift_js = lift_js
+            rot_hold = g.rot
             if cup.state == 'toppled':
-                if turn is not None:   # first choice: turn only the wrist joints
+                # First choice: turn about the fingertips (the cup stays where it is).
+                rot_hold, hang_f = gg.rotate_approach_down(g.rot), lift_f
+                p.reorient_pose = g.wrist_pose(g_model, fingertip=lift_f, rot=rot_hold)
+                p.reorient_js = self._ik_ptp(p.reorient_pose, lift_js, held)
+                if p.reorient_js is None:
+                    # Fallback: turn only the wrist (the cup swings ~10 cm), lifted a bit higher
+                    # if it needs the room, and only if the cup stays over the table.
+                    turn = None
+                    for extra in (0.0, self.toppled_extra_lift / 2, self.toppled_extra_lift):
+                        f = lift_f.copy()
+                        f[2] += extra
+                        js = self._ik_ptp(g.wrist_pose(g_model, fingertip=f), p.pregrasp_js, held,
+                                          check_path=False)
+                        if js is None:
+                            break
+                        turn = self._plan_wrist_turn(g, js, held)
+                        if turn is not None:
+                            p.lift_js, p.lift_pose, lift_f = js, g.wrist_pose(g_model, fingertip=f), f
+                            break
+                    if turn is None:
+                        fail('mouth-up IK')
+                        continue
                     p.reorient_js, rot_hold, hang_f = turn
                     p.reorient_pose = g.wrist_pose(g_model, fingertip=hang_f, rot=rot_hold)
                     p.wrist_turn = True
-                else:   # otherwise: turn about the fingertips
-                    rot_hold, hang_f = gg.rotate_approach_down(g.rot), lift_f
-                    p.reorient_pose = g.wrist_pose(g_model, fingertip=lift_f, rot=rot_hold)
-                    p.reorient_js = self._ik_ptp(p.reorient_pose, lift_js, held)
-                    if p.reorient_js is None:
-                        fail('mouth-up IK')
-                        continue
                 if self.toppled_mode == 'right_in_place':
                     why = self._plan_setdown(p, g, rot_hold, hang_f, p.reorient_js, held,
                                              prefer_xy=np3(target.footprint_center)[:2])
@@ -544,7 +543,14 @@ class StackTask(Node):
             self.get_logger().info(f'   wrist-only turn: cup gets at best {coarse[0][0]:.2f} up '
                                    f'(need {min_up})')
             return None
+        x0, x1, y0, y1 = self.ws
         for up, js, rot, pos in cands[:6]:
+            tip = pos + L * rot.apply([0.0, 0.0, 1.0])
+            c = tip + rot.apply(g.cup_offset_tool)          # where the held cup ends up
+            if not (x0 <= c[0] <= x1 and y0 <= c[1] <= y1):
+                self.get_logger().info(f'   wrist-only turn: the cup would end up at '
+                                       f'{np.round(c[:2], 3)}, off the table area')
+                continue
             ok, why, _, _ = self.motion.ptp_clear(lift_js, js, held)
             if ok:
                 self.get_logger().info(f'   wrist-only turn: cup {np.degrees(np.arccos(up)):.0f} '
