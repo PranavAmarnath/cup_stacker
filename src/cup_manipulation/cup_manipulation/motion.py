@@ -36,6 +36,14 @@ ARM = ['shoulder_pan_joint', 'shoulder_lift_joint', 'elbow_joint',
        'wrist_1_joint', 'wrist_2_joint', 'wrist_3_joint']
 VEL_MAX = np.pi     # rad/s per joint, UR7e
 ACC_MAX = 5.0       # rad/s^2 per joint, ur_moveit_config joint_limits.yaml
+# Safety caps on every move, whatever velocity_scale says.
+VEL_CAP = np.radians(60.0)      # rad/s per joint
+ACC_CAP = np.radians(120.0)     # rad/s^2 per joint
+# Largest turn of each joint allowed in one joint (PTP) move. Bigger turns are big sweeping
+# motions (the base is limited separately, around the scan pose).
+MAX_TURN = {'shoulder_lift_joint': np.radians(120), 'elbow_joint': np.radians(120),
+            'wrist_1_joint': np.radians(160), 'wrist_2_joint': np.radians(160),
+            'wrist_3_joint': np.radians(200)}
 
 
 def wait_future(future, timeout: float):
@@ -189,6 +197,10 @@ class Motion:
         q1 = shortest_goal(q0, np.array([b[n] for n in ARM])) if goal_q is None else goal_q
         # The base moves steadily from q0 to q1, so checking the goal is enough (a start outside
         # the window is allowed, so the arm can always move back into it).
+        for i, n in enumerate(ARM):
+            if n in MAX_TURN and abs(q1[i] - q0[i]) > MAX_TURN[n]:
+                return (False, f'{n} would turn {np.degrees(abs(q1[i] - q0[i])):.0f} deg in one '
+                        f'move (limit {np.degrees(MAX_TURN[n]):.0f})', q0, q1)
         if not self.base_ok(q1[0]):
             return (False, f'base would turn {np.degrees(wrap(q1[0] - self.base_center)):.0f} deg '
                     f'from the scan pose (limit {np.degrees(self.base_window):.0f})', q0, q1)
@@ -207,20 +219,6 @@ class Motion:
         ok, why, q0, q1 = self.ptp_clear(start, target)
         if float(np.max(np.abs(q1 - q0))) < 1e-3:
             return True
-        if not ok:
-            # A joint about half a turn off can go either way round; try the other way.
-            for i, n in enumerate(ARM):
-                if abs(q1[i] - q0[i]) < 2.5:
-                    continue
-                alt = q1.copy()
-                alt[i] += -2 * np.pi if alt[i] > q0[i] else 2 * np.pi
-                if abs(alt[i]) > JOINT_LIMITS.get(n, 2 * np.pi):
-                    continue
-                ok2, _, _, _ = self.ptp_clear(start, target, goal_q=alt)
-                if ok2:
-                    self.log.info(f'PTP: turning {n} the other way round')
-                    ok, q1 = True, alt
-                    break
         if not ok:
             self.log.error(f'PTP move {why}; not moving. From {np.round(q0, 2).tolist()} '
                            f'to {np.round(q1, 2).tolist()}')
@@ -292,8 +290,17 @@ class Motion:
 
     def _slow_down(self, traj):
         """Humble's /compute_cartesian_path has no velocity scaling, so its paths come back
-        at full speed. Stretch them in time by 1/velocity_scale."""
+        at full speed. Stretch them in time by 1/velocity_scale, and more if any joint would
+        still exceed VEL_CAP (near a singularity a straight line can need fast joints)."""
         k = 1.0 / max(self.velocity_scale, 0.05)
+        if len(traj.points) > 1:
+            t = np.array([p.time_from_start.sec + p.time_from_start.nanosec * 1e-9
+                          for p in traj.points]) * k
+            q = np.array([p.positions for p in traj.points])
+            dt = np.maximum(np.diff(t), 1e-6)
+            vpeak = float(np.max(np.abs(np.diff(q, axis=0)) / dt[:, None]))
+            if vpeak > VEL_CAP:
+                k *= vpeak / VEL_CAP
         for pt in traj.points:
             t = (pt.time_from_start.sec + pt.time_from_start.nanosec * 1e-9) * k
             pt.time_from_start = DurationMsg(sec=int(t), nanosec=int((t % 1) * 1e9))
@@ -435,8 +442,9 @@ def ptp_trajectory(q0, q1, velocity_scale=1.0, dt=0.02) -> JointTrajectory:
     d = q1 - q0
     dmax = float(np.max(np.abs(d)))
     k = max(velocity_scale, 0.05)
+    vmax, amax = min(VEL_MAX * k, VEL_CAP), min(ACC_MAX * k, ACC_CAP)
     # quintic s(tau) = 10t^3 - 15t^4 + 6t^5: peak speed 1.875 d/T, peak accel 5.77 d/T^2
-    T = max(1.875 * dmax / (VEL_MAX * k), np.sqrt(5.7735 * dmax / (ACC_MAX * k)), 0.5)
+    T = max(1.875 * dmax / vmax, np.sqrt(5.7735 * dmax / amax), 0.5)
     traj = JointTrajectory(joint_names=list(ARM))
     n = max(2, int(np.ceil(T / dt)))
     for i in range(1, n + 1):

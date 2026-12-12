@@ -45,3 +45,11 @@ def test_wrap():
     from cup_manipulation.motion import wrap
     assert abs(wrap(np.radians(350)) - np.radians(-10)) < 1e-9
     assert abs(wrap(np.radians(-190)) - np.radians(170)) < 1e-9
+
+
+def test_speed_cap():
+    from cup_manipulation.motion import VEL_CAP, ACC_CAP
+    q0 = np.zeros(6)
+    q1 = np.array([0.5, -1.0, 1.2, 2.0, -2.5, 3.0])
+    _, _, v, a = _arrays(ptp_trajectory(q0, q1, 1.0))
+    assert np.max(np.abs(v)) <= VEL_CAP * 1.001 and np.max(np.abs(a)) <= ACC_CAP * 1.001

@@ -319,7 +319,8 @@ class StackTask(Node):
                         'Take it out of the gripper by hand (or toggle the gripper), then restart.')
                     return
                 self._mark_failed(target, n_seen)
-                self._recover(scan)
+                if not self._recover(scan):
+                    return
             if self.max_cups and picked >= self.max_cups:
                 break
         if not self.dry_run:
@@ -922,7 +923,10 @@ class StackTask(Node):
         self.scene.detach_cup()
         self._rise()
         if not self.motion.move_joints(scan):
-            self.get_logger().error('Could not return to scan pose. Freedrive the arm and restart.')
+            self.get_logger().error('Could not return to the scan pose; stopping. Move the arm '
+                                    'near the scan pose (pendant), then restart.')
+            return False
+        return True
 
     def _mark_failed(self, c: Cup, n_seen: int):
         self.failed_xy.append((np3(c.footprint_center)[:2], n_seen))
