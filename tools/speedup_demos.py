@@ -8,6 +8,7 @@
 Captions (optional): a CSV with lines   video_name,start_s,end_s,text   where the times are in the
 ORIGINAL (1x) video, e.g.   IMG_7500.MOV,42,52,Human: moves the stack
 Each caption shows as a pill at the top left while that part plays (like Pi's "Human: ..." labels).
+Captions that overlap in time stack downward instead of covering each other.
 
 Writes to a sibling folder "Demos - 4x Speed" (MP4, H.264, no audio). iPhone HDR clips are
 tone-mapped to normal (SDR) color so they don't look washed out in Slides/PowerPoint.
@@ -84,11 +85,16 @@ def process(src, dst, speed, text, tmp, captions=()):
     vf = (f'[0:v]{tone}setpts=PTS/{speed},fps=30,format=yuv420p[v0];'
           f'[v0][1:v]overlay={m}:H-h-{m}:format=auto[v1]')
     last = 'v1'
-    for i, (a, b, ctext) in enumerate(captions):      # top-left pills, timed (output time)
+    row_end = []                                       # captions that overlap in time stack downward
+    for i, (a, b, ctext) in enumerate(sorted(captions)):  # top-left pills, timed (output time)
         cpng = os.path.join(tmp, f'cap{i}.png')
         badge(ctext, min(w, h), cpng)
+        ch = Image.open(cpng).height
+        row = next((r for r, e in enumerate(row_end) if e <= a), len(row_end))
+        row_end[row:row + 1] = [b]
+        y = m + row * (ch + m // 3)
         inputs += ['-i', cpng]
-        vf += (f';[{last}][{i + 2}:v]overlay={m}:{m}:format=auto:'
+        vf += (f';[{last}][{i + 2}:v]overlay={m}:{y}:format=auto:'
                f"enable='between(t,{a / speed:.3f},{b / speed:.3f})'[c{i}]")
         last = f'c{i}'
     vf += f';[{last}]format=yuv420p'

@@ -1,0 +1,22 @@
+# video,start_s,end_s,text   (times in the 1x video; each shows >= 10 s = 2.5 s at 4x)
+IMG_0912.MOV,0,12,Start: 4 cups on the table and 2 in the stack
+IMG_0912.MOV,23,33,Human: removes a cup
+IMG_0912.MOV,34,44,Robot: stacks a cup (3 in stack)
+IMG_0912.MOV,36,46,Human: moves a cup
+IMG_0912.MOV,38,48,Human: moves the stack
+IMG_0912.MOV,88,98,Human: adds 2 cups
+IMG_0912.MOV,90,100,Robot: stacks a cup (4 in stack)
+IMG_0912.MOV,95,105,Human: moves the stack
+IMG_0912.MOV,152,162,Robot: stacks a cup (5 in stack)
+IMG_0912.MOV,159,169,Human: moves the stack
+IMG_0912.MOV,162,172,Human: moves a cup
+IMG_0912.MOV,195,205,Robot: stacks a cup (6 in stack)
+IMG_0912.MOV,204,214,Human: moves a cup
+IMG_0912.MOV,206,216,Human: takes a cup off the stack
+IMG_0912.MOV,213,223,Human: takes another cup off the stack
+IMG_0912.MOV,244,254,Human: moves a cup
+IMG_0912.MOV,250,260,Robot: stacks a cup (5 in stack)
+IMG_0912.MOV,308,318,Robot: stacks a cup (6 in stack)
+IMG_0912.MOV,319,329,Human: moves the stack
+IMG_0912.MOV,370,380,Robot: stacks a cup (7 in stack)
+IMG_0912.MOV,382,396,Table clear: all 7 cups stacked
