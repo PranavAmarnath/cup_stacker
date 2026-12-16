@@ -8,7 +8,7 @@
 Captions (optional): a CSV with lines   video_name,start_s,end_s,text   where the times are in the
 ORIGINAL (1x) video, e.g.   IMG_7500.MOV,42,52,Human: moves the stack
 Each caption shows as a pill at the top left while that part plays (like Pi's "Human: ..." labels).
-Captions that overlap in time stack downward instead of covering each other.
+Captions that overlap in time stack downward (no gaps), each shown >= --min-caption s (default 4).
 
 Writes to a sibling folder "Demos - 4x Speed" (MP4, H.264, no audio). iPhone HDR clips are
 tone-mapped to normal (SDR) color so they don't look washed out in Slides/PowerPoint.
@@ -63,7 +63,8 @@ def badge(text, short_side, path):
     """Rounded, semi-transparent dark bubble with white text, sized to the video."""
     fs = max(14, round(short_side * 0.032))
     f = font(fs)
-    x0, y0, x1, y1 = f.getbbox(text)
+    x0, _, x1, _ = f.getbbox(text)
+    _, y0, _, y1 = f.getbbox('Hg()')          # same height for every badge, whatever the text
     px, py = round(fs * 0.7), round(fs * 0.45)
     w, h = (x1 - x0) + 2 * px, (y1 - y0) + 2 * py
     img = Image.new('RGBA', (w, h), (0, 0, 0, 0))
@@ -85,18 +86,32 @@ def process(src, dst, speed, text, tmp, captions=()):
     vf = (f'[0:v]{tone}setpts=PTS/{speed},fps=30,format=yuv420p[v0];'
           f'[v0][1:v]overlay={m}:H-h-{m}:format=auto[v1]')
     last = 'v1'
-    row_end = []                                       # captions that overlap in time stack downward
-    for i, (a, b, ctext) in enumerate(sorted(captions)):  # top-left pills, timed (output time)
-        cpng = os.path.join(tmp, f'cap{i}.png')
-        badge(ctext, min(w, h), cpng)
-        ch = Image.open(cpng).height
-        row = next((r for r, e in enumerate(row_end) if e <= a), len(row_end))
-        row_end[row:row + 1] = [b]
-        y = m + row * (ch + m // 3)
-        inputs += ['-i', cpng]
-        vf += (f';[{last}][{i + 2}:v]overlay={m}:{y}:format=auto:'
-               f"enable='between(t,{a / speed:.3f},{b / speed:.3f})'[c{i}]")
-        last = f'c{i}'
+    # Caption pills at the top left. Captions showing at the same time stack downward with no gaps:
+    # split the timeline wherever one starts or ends and give each piece its own row.
+    caps = sorted(captions)
+    pngs = []
+    for i, (_, _, ctext) in enumerate(caps):
+        pngs.append(os.path.join(tmp, f'cap{i}.png'))
+        badge(ctext, min(w, h), pngs[i])
+    ch = Image.open(pngs[0]).height if pngs else 0
+    cuts = sorted({t for a, b, _ in caps for t in (a, b)})
+    pieces = {}                                          # (caption, row) -> [(start, end), ...]
+    for t0, t1 in zip(cuts, cuts[1:]):
+        on = [i for i, (a, b, _) in enumerate(caps) if a <= t0 and b >= t1]
+        for row, i in enumerate(on):
+            p = pieces.setdefault((i, row), [])
+            if p and abs(p[-1][1] - t0) < 1e-9:
+                p[-1] = (p[-1][0], t1)
+            else:
+                p.append((t0, t1))
+    n = 2
+    for (i, row), spans in sorted(pieces.items()):
+        inputs += ['-i', pngs[i]]
+        y = m + row * (ch + m // 4)
+        en = '+'.join(f'gte(t,{a / speed:.3f})*lt(t,{b / speed:.3f})' for a, b in spans)
+        vf += f";[{last}][{n}:v]overlay={m}:{y}:format=auto:enable='{en}'[c{n}]"
+        last = f'c{n}'
+        n += 1
     vf += f';[{last}]format=yuv420p'
     subprocess.run(['ffmpeg', '-v', 'error', '-stats', '-y', *inputs,
                     '-filter_complex', vf, '-an', '-c:v', 'libx264', '-preset', 'medium',
@@ -109,12 +124,16 @@ def main():
     ap.add_argument('--speed', type=int, default=4)
     ap.add_argument('--text', default='autonomous, {s}x speed')
     ap.add_argument('--captions', help='CSV: video_name,start_s,end_s,text (1x times)')
+    ap.add_argument('--min-caption', type=float, default=4.0,
+                    help='show each caption at least this many seconds in the sped-up video')
     a = ap.parse_args()
     src_dir = os.path.abspath(a.folder)
     out_dir = os.path.join(os.path.dirname(src_dir), f'Demos - {a.speed}x Speed')
     os.makedirs(out_dir, exist_ok=True)
     text = a.text.format(s=a.speed)
     caps = load_captions(a.captions) if a.captions else {}
+    hold = a.min_caption * a.speed                  # in 1x seconds
+    caps = {k: [(s, max(e, s + hold), t) for s, e, t in v] for k, v in caps.items()}
     vids = sorted(f for f in os.listdir(src_dir) if f.lower().endswith(VIDEO_EXT))
     if not vids:
         sys.exit(f'No videos in {src_dir}')

@@ -1,4 +1,4 @@
-# video,start_s,end_s,text   (times in the 1x video; each shows >= 10 s = 2.5 s at 4x)
+# video,start_s,end_s,text   (times in the 1x video; speedup_demos keeps each on screen >= 4 s)
 IMG_0912.MOV,0,12,Start: 4 cups on the table and 2 in the stack
 IMG_0912.MOV,23,33,Human: removes a cup
 IMG_0912.MOV,34,44,Robot: stacks a cup (3 in stack)
