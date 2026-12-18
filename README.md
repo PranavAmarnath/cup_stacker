@@ -1,6 +1,6 @@
 # Cup Stacker (EECS/ME C106A, Fall 2026)
 
-A UR7e that finds scattered cups, rights toppled cups, and stacks them.
+A UR7e that finds scattered cups and stacks them.
 
 EECS/ME C106A Fall 2026, Group 25: Pranav Amarnath, Kianna Cheng, Minh Pham, Sanjay Thornton
 
