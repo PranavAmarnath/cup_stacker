@@ -33,27 +33,6 @@ tools/                 offline scripts (synthetic scenes, clouds saved in the la
 
 `dry_run:=true` turns any phase into planning only. `-p test_fail_step:="to stack"` makes that step fail once, to rehearse recovery.
 
-## Where to put things (relative to the gripper at the scan pose)
-
-Move the arm to the scan pose (`phase:=scan_pose`, below) and mark **G** = the spot on the table
-straight below the fingers (robot (0.14, 0.56)). Directions are as seen standing at the
-workstation facing the robot (the camera mount points at you).
-
-Workspace is y 0.60–0.82 (cup centers 0.65–0.77): **one row, ~4 cups**, ≥ 15 cm apart center to
-center. Layout tested in the simulator (2 toppled + 2 upright, 4/4 stacked):
-
-| What | Where, from G | Robot coords (x, y) |
-|---|---|---|
-| Stack mark (tape; keep clear, robot starts the stack here) | **31 cm to your left**, 10 cm toward you | (0.45, 0.66) |
-| Toppled cup 1, opening facing the robot | 34 cm to your right, 12 cm toward you | (−0.20, 0.68) |
-| Upright cup 1 | 19 cm to your right, 12 cm toward you | (−0.05, 0.68) |
-| Toppled cup 2, opening facing the robot | 5 cm to your right, 12 cm toward you | (0.09, 0.68) |
-| Upright cup 2 | 9 cm to your left, 14 cm toward you | (0.23, 0.70) |
-
-Cups closer than ~15 cm merge into one blob, which is then picked as one upright cup.
-
-The camera sees x −0.28…0.60, y 0.44…0.93 at cup-top height from this pose (Baymax); confirm with checklist step 4.
-
 ## Build and run (Cory 105)
 
 Every terminal, first:
@@ -147,37 +126,5 @@ Use terminal 4 for the commands below. After editing `src/cup_manipulation/confi
    ```
 
 Then run phases, slowly, hand on the E-stop: `-p phase:=one_upright` → `all_upright` → `one_toppled` → `all_cups`.
-
-## Test without the robot
-
-Simulated UR7e + MoveIt + fake camera/gripper (`fake_cups`: synthetic scene → real detector → `/cups`; fake `/toggle_gripper` that moves the held cup with the gripper). Needs `ur_robot_driver`. One per terminal:
-```bash
-ros2 launch ur_robot_driver ur_control.launch.py ur_type:=ur7e robot_ip:=192.168.56.101 use_fake_hardware:=true initial_joint_controller:=joint_trajectory_controller launch_rviz:=false
-```
-```bash
-ros2 launch cup_manipulation bringup.launch.py realsense:=false task:=false
-```
-```bash
-ros2 run cup_perception fake_cups --ros-args --params-file $(ros2 pkg prefix cup_manipulation)/share/cup_manipulation/config/params.yaml -p scene:=random:6:1
-```
-```bash
-ros2 run cup_manipulation stack_task --ros-args --params-file $(ros2 pkg prefix cup_manipulation)/share/cup_manipulation/config/params.yaml -p phase:=all_cups -p trajectory_controller:=joint_trajectory_controller -p perception_z_offset:=0.0 -p "scan_joints:=[4.7296,-1.8401,-1.4291,-1.4021,1.5817,-3.1329]"
-```
-Verified on ur_robot_driver 2.16 / MoveIt 2.5.10 (some versions use `use_mock_hardware:=true`). `fake_cups` options: `scene:=default|random:<n>:<seed>`, `fake_stack_count:=N` (N starter cups, for `detect_stack: true`). It checks planning and reachability, not grasp physics.
-
-## Offline (no robot)
-
-```bash
-pip install numpy scipy opencv-python pytest
-pytest src/                                   # 26 tests: detector, grasp math, stack detection
-python3 tools/synth_demo.py --random 6        # synthetic scene -> synth_debug.png
-python3 tools/run_on_npy.py ~/cup_clouds/*.npy --table-z -0.16
-```
-
-## Known risks
-
-- **Toppled cups** are only reachable near the robot: x < 0 (away from the stack), y ≈ 0.56–0.70, opening facing the robot or sideways. Facing away or toward the stack usually fails at `pre-grasp IK`.
-- **Grip:** the thin Solo wall may slip or tilt in the side grip; watch the ~3 cm drops into the stack.
-- **Perception on real clouds** is untested; the synthetic clouds are idealized.
 
 Reused from the labs: Lab 5 camera TF, IK/planning services, `/toggle_gripper`, controller switch, wrist collision boxes and obstacles; Lab 3 straight-line moves and tuck pose.
