@@ -20,3 +20,14 @@ IMG_0912.MOV,308,318,Robot: stacks a cup (6 in stack)
 IMG_0912.MOV,319,329,Human: moves the stack
 IMG_0912.MOV,370,380,Robot: stacks a cup (7 in stack)
 IMG_0912.MOV,382,396,Table clear: all 7 cups stacked
+IMG_1396.MOV,0,12,Start: 2 red cups on the table, nothing in the stack
+IMG_1396.MOV,19,29,Disturbance: the dangling camera wire moves a red cup
+IMG_1396.MOV,26,36,Robot: stacks a red cup (1 in stack)
+IMG_1396.MOV,29,39,Human: adds a purple cup
+IMG_1396.MOV,87,97,Robot: stacks a red cup (2 in stack)
+IMG_1396.MOV,94,104,Human: moves the table
+IMG_1396.MOV,97,107,Human: moves the stack
+IMG_1396.MOV,147,157,Human: adds a purple cup
+IMG_1396.MOV,155,165,Robot: stacks a purple cup (3 in stack)
+IMG_1396.MOV,206,216,Robot: stacks a purple cup (4 in stack)
+IMG_1396.MOV,216,230,Table clear: all 4 cups stacked
